@@ -116,6 +116,8 @@ const useStore = create(persist((set, get) => {
             includeOverview: true,
             rotateHorizontal: true,
             paddingRatio: 0.15,
+            fireResistance: '60/15 minutes',
+            overviewText: '',
             elevations: {},
         },
 
@@ -429,6 +431,8 @@ const useStore = create(persist((set, get) => {
                 includeOverview: true,
                 rotateHorizontal: true,
                 paddingRatio: 0.15,
+                fireResistance: '60/15 minutes',
+                overviewText: '',
                 elevations: {},
             }
             const next = typeof updater === 'function' ? updater(current) : { ...current, ...updater }
@@ -706,6 +710,8 @@ const useStore = create(persist((set, get) => {
             includeOverview: true,
             rotateHorizontal: true,
             paddingRatio: 0.15,
+            fireResistance: '60/15 minutes',
+            overviewText: '',
             elevations: {},
         },
                 efsCalcDone: false,

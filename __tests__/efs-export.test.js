@@ -5,6 +5,7 @@ import {
     computeElevationCropBox,
     computeSitePlanCropBox,
     sanitizeFilename,
+    draftElevationNarrative,
 } from '../utils/efsExport'
 import { buildEfsPayload, hydrateEfsState, efsAutosaveSnapshot } from '../store/efsPersistence'
 
@@ -102,5 +103,12 @@ describe('efsExport helpers', () => {
 
         const snap = efsAutosaveSnapshot({ elements: [], pixelsPerMesh: 1, canvasDimensions: {}, originPixels: null, efsExportConfig: exportCfg })
         expect(snap.efsExportConfig).toEqual(exportCfg)
+    })
+
+    it('drafts accurate BR 187 elevation narratives for unprotected and protected faces', () => {
+        expect(draftElevationNarrative({ label: 'North-West', protectedBays: [], allPass: true, hasBoundary: true }))
+            .toContain('100% unprotected')
+        expect(draftElevationNarrative({ label: 'South-East', protectedBays: [4, 2], allPass: true, hasBoundary: true }))
+            .toContain('bay(s) 2, 4')
     })
 })

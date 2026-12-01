@@ -425,6 +425,27 @@ export function sanitizeFilename(name) {
 }
 
 /**
+ * Draft an editable BR 187 report narrative sentence for an elevation from its calc summary.
+ */
+export function draftElevationNarrative({
+    label = 'Elevation',
+    protectedBays = [],
+    allPass = true,
+    hasBoundary = true,
+}) {
+    const name = String(label || 'Elevation').trim().toLowerCase()
+    const elevPhrase = name.endsWith('elevation') ? name : `${name} elevation`
+    if (protectedBays.length > 0) {
+        const list = [...protectedBays].sort((a, b) => a - b).join(', ')
+        return `The results of the assessment show that the ${elevPhrase} requires fire-rated protection on bay(s) ${list} (shown in blue) to prevent external fire spread across the boundary, while the remaining bays can remain unprotected.`
+    }
+    if (hasBoundary && !allPass) {
+        return `The assessment indicates that the ${elevPhrase} exceeds the 12.6 kW/m² boundary criterion without protection; fire-rated protection or increased boundary separation is required.`
+    }
+    return `With the design assumptions stated above, the results of the assessment show that the ${elevPhrase} can be left 100% unprotected.`
+}
+
+/**
  * Download either a single PNG (if 1 item) or a ZIP archive of PNGs.
  */
 export async function exportEfsImagesZip(items, zipName = 'EFS_Report_Images.zip') {

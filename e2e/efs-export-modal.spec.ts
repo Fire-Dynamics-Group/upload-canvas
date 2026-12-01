@@ -69,9 +69,9 @@ test('EFS Export Report Images modal previews Site Plan Overview + elevations an
         })
     })
 
-    const left = page.getByRole('complementary', { name: 'Drawing tools' })
-    await expect(left).toBeVisible()
-    await left.getByRole('button', { name: 'Export report images', exact: true }).click()
+    const right = page.getByRole('complementary', { name: 'Calculation parameters and results' })
+    await expect(right).toBeVisible()
+    await right.getByRole('button', { name: 'Report & Export', exact: true }).click()
 
     const dialog = page.getByRole('dialog', { name: 'Export EFS report images' })
     await expect(dialog).toBeVisible()
@@ -95,7 +95,7 @@ test('EFS Export Report Images modal previews Site Plan Overview + elevations an
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(dialog).toBeHidden()
 
-    await left.getByRole('button', { name: 'Export report images', exact: true }).click()
+    await right.getByRole('button', { name: 'Report & Export', exact: true }).click()
     await expect(dialog).toBeVisible()
     await expect(dialog.getByLabel('Elev 2')).not.toBeChecked()
     await expect(dialog.getByLabel('Elevation 1 name')).toHaveValue('North-East Warehouse')
@@ -108,4 +108,18 @@ test('EFS Export Report Images modal previews Site Plan Overview + elevations an
         downloadBtn.click(),
     ])
     expect(download.suggestedFilename()).toBe('EFS_Report_Images.zip')
+
+    // Switch to Report Section (.docx) tab and verify live .docx generation against :8001
+    await dialog.getByRole('button', { name: 'Report Section (.docx)', exact: true }).click()
+    await expect(dialog.getByText('Space Separation - Overview')).toBeVisible()
+    await expect(dialog.getByText('North-East Warehouse', { exact: true })).toBeVisible()
+
+    await page.screenshot({ path: 'scratch/efs-report-section-tab.png' })
+
+    const docxBtn = dialog.getByRole('button', { name: 'Download EFS Section (.docx)', exact: true })
+    const [docxDownload] = await Promise.all([
+        page.waitForEvent('download'),
+        docxBtn.click(),
+    ])
+    expect(docxDownload.suggestedFilename()).toBe('EFS_BR187_Report.docx')
 })

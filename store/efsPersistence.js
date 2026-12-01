@@ -35,6 +35,8 @@ export const EFS_SETTINGS_DEFAULTS = {
         includeOverview: true,
         rotateHorizontal: true,
         paddingRatio: 0.15,
+        fireResistance: '60/15 minutes',
+        overviewText: '',
         elevations: {},
     },
 }

@@ -191,13 +191,6 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                                     aria-label="Radiation area opacity"
                                 />
                             </label>
-                            <button
-                                type="button"
-                                onClick={() => setExportOpen(true)}
-                                className="mt-2 w-full px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
-                            >
-                                Export report images
-                            </button>
                         </div>
                     </div>
                 </details>
@@ -263,6 +256,13 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                 <div className="efs-calculation-heading">
                     <div><div className="efs-panel-eyebrow">ASSESSMENT</div><h2 className="text-lg font-semibold mt-1">Calculation</h2></div>
                     <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setExportOpen(true)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                        >
+                            Report &amp; Export
+                        </button>
                         <button type="button" className="efs-secondary-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Compact' : 'Expand'}</button>
                         <button
                             type="button"
