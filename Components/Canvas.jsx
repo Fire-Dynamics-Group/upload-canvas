@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import Gridlines from './Gridlines'
 import { canvasPoint, canvasClientPoint, canvasSnapThreshold, SNAP_SCREEN_PX } from '../utils/canvasCoordinates'
 import { canvasBays, hitCanvasBay, assessCanvasElevation } from '../utils/efsCanvasBays'
+import { drawEfsOverlay } from '../utils/efsCanvasOverlay'
 import ScalePopup from './ScalePopup'
 import FDRobot from './FDRobot'
 import { CSVLink } from 'react-csv'
@@ -1422,242 +1423,27 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         // (if a boundary is drawn) draw an arrow from each column outward to the
         // boundary, labelled with the distance in metres.
         if (currentMode === 'efs') {
-            const wall = elements.find((el) => el.comments === 'efsWall')
-            const boundary = elements.find((el) => el.comments === 'efsBoundary')
-            const pxPerM = pixelsPerMesh * 10
-            const spacingM = Number(efsColumnSpacing)
-            if (wall?.points?.length >= 2 && spacingM > 0 && pxPerM > 0) {
-                const spacingPx = spacingM * pxPerM
-                const losPts = wall.points // full outline for line-of-sight
-                // Split the drawn outline into elevations (#10); the active tab's
-                // face gets the full overlay, the others just their column markers.
-                const elevations = splitIntoElevations(wall.points)
-                const activeIdx = elevations.length ? Math.min(efsActiveElevation, elevations.length - 1) : 0
-                const face = elevations[activeIdx] || { points: wall.points }
-                const facePts = face.points
-                const showGridlineLabels = efsPopupOpen || efsCalcDone
-                // Per-elevation custom end-bay spacing, scaled to pixels.
-                const optsForElev = (idx) => {
-                    const cfg = efsEndSpacingByElev[idx] || {}
-                    return {
-                        firstSpacing: cfg.firstEnabled && cfg.firstSpacing > 0 ? Number(cfg.firstSpacing) * pxPerM : undefined,
-                        lastSpacing: cfg.lastEnabled && cfg.lastSpacing > 0 ? Number(cfg.lastSpacing) * pxPerM : undefined,
-                    }
-                }
-                const activeOpts = optsForElev(activeIdx)
-                const stations = gridlineStations(facePts, spacingPx, activeOpts)
-                canvasBays(wall.points, spacingM, pxPerM, efsEndSpacingByElev).forEach((segment) => {
-                    const isOtherElev = efsScreenshotMode && segment.elevation !== activeIdx
-                    const protectedBay = (efsProtectedByElev[segment.elevation] || []).includes(segment.bay)
-                    context.save()
-                    context.strokeStyle = isOtherElev ? '#94a3b8' : (protectedBay ? '#2563eb' : '#ef4444')
-                    context.lineWidth = efsWallLineWidth
-                    context.beginPath()
-                    context.moveTo(segment.a.x, segment.a.y)
-                    context.lineTo(segment.b.x, segment.b.y)
-                    context.stroke()
-                    if (!isOtherElev) {
-                        const labelParts = []
-                        if (efsShowBayLabels) labelParts.push(`${protectedBay ? 'P' : 'U'}${segment.bay}`)
-                        if (efsShowDistances) labelParts.push(`${segment.length.toFixed(2)} m`)
-                        if (labelParts.length > 0) {
-                            context.fillStyle = context.strokeStyle
-                            context.font = 'bold 11px sans-serif'
-                            context.fillText(labelParts.join(' · '), (segment.a.x + segment.b.x) / 2 + 6, (segment.a.y + segment.b.y) / 2 - 18)
-                        }
-                    }
-                    context.restore()
-                })
-
-                // Faint column markers on every (non-active) elevation so the whole
-                // building's grid is visible; the active face is drawn richly below.
-                if (efsShowGridSquares) {
-                    elevations.forEach((e, idx) => {
-                        if (idx === activeIdx) return
-                        gridlineStations(e.points, spacingPx, optsForElev(idx)).forEach((st) => {
-                            context.save()
-                            context.fillStyle = efsScreenshotMode ? 'rgba(148,163,184,0.5)' : 'rgba(234,179,8,0.5)'
-                            context.beginPath()
-                            context.rect(st.point.x - 3, st.point.y - 3, 6, 6)
-                            context.fill()
-                            context.restore()
-                        })
-                    })
-                }
-
-                // Shade a single bay span (between its two bounding columns) with
-                // a fill/stroke and a label — used for protected bays and regions.
-                const shadeBay = (bay, fill, stroke, label) => {
-                    const a = stations[bay - 1]
-                    const b = stations[bay]
-                    if (!a || !b) return
-                    const ang = Math.atan2(b.point.y - a.point.y, b.point.x - a.point.x)
-                    const w = 14 // hatch band half-width (px)
-                    const nx = -Math.sin(ang) * w
-                    const ny = Math.cos(ang) * w
-                    context.save()
-                    context.fillStyle = fill
-                    context.strokeStyle = stroke
-                    context.lineWidth = 1.5
-                    context.beginPath()
-                    context.moveTo(a.point.x + nx, a.point.y + ny)
-                    context.lineTo(b.point.x + nx, b.point.y + ny)
-                    context.lineTo(b.point.x - nx, b.point.y - ny)
-                    context.lineTo(a.point.x - nx, a.point.y - ny)
-                    context.closePath()
-                    context.fill()
-                    context.stroke()
-                    const mx = (a.point.x + b.point.x) / 2
-                    const my = (a.point.y + b.point.y) / 2
-                    context.font = 'bold 11px sans-serif'
-                    context.fillStyle = '#111827'
-                    context.fillText(label, mx - 8, my + 4)
-                    context.restore()
-                }
-
-                // Drawn protected/unprotected region polylines bound to the active
-                // elevation (issue #11): shade the bays they snap to, by kind. The
-                // vertical band is an elevation property, not shown on this plan.
-                const faceWidthPx = polylineLength(facePts)
-                elements
-                    .filter((el) => (el.comments === 'efsProtected' || el.comments === 'efsUnprotected') && el.points?.length >= 1)
-                    .forEach((el) => {
-                        const mid = el.points.reduce(
-                            (acc, p) => ({ x: acc.x + p.x / el.points.length, y: acc.y + p.y / el.points.length }),
-                            { x: 0, y: 0 },
-                        )
-                        let bestIdx = 0
-                        let bestD = Infinity
-                        elevations.forEach((e, idx) => {
-                            const d = pointToPolylineDistance(mid, e.points)
-                            if (d < bestD) { bestD = d; bestIdx = idx }
-                        })
-                        if (bestIdx !== activeIdx) return
-                        const protectedKind = el.comments === 'efsProtected'
-                        const { start, end } = projectSpanOntoWall(facePts, el.points)
-                        baysCoveredBySpan(faceWidthPx, spacingPx, start, end, activeOpts).forEach((bay) => {
-                            shadeBay(
-                                bay,
-                                protectedKind ? 'rgba(37,99,235,0.22)' : 'rgba(239,68,68,0.22)',
-                                protectedKind ? '#2563eb' : '#ef4444',
-                                protectedKind ? `Pr${bay}` : `Un${bay}`,
-                            )
-                        })
-                    })
-
-                const drawBoundaryArrow = (from, to, distM) => {
-                    context.save()
-                    if (efsShowDistanceArrows) {
-                        context.strokeStyle = elementConfig['efsBoundary']
-                        context.fillStyle = elementConfig['efsBoundary']
-                        context.lineWidth = efsArrowLineWidth
-                        context.beginPath()
-                        context.moveTo(from.x, from.y)
-                        context.lineTo(to.x, to.y)
-                        context.stroke()
-                        // arrowhead at the boundary end
-                        const ang = Math.atan2(to.y - from.y, to.x - from.x)
-                        const head = 8
-                        context.beginPath()
-                        context.moveTo(to.x, to.y)
-                        context.lineTo(to.x - head * Math.cos(ang - Math.PI / 6), to.y - head * Math.sin(ang - Math.PI / 6))
-                        context.lineTo(to.x - head * Math.cos(ang + Math.PI / 6), to.y - head * Math.sin(ang + Math.PI / 6))
-                        context.closePath()
-                        context.fill()
-                    }
-                    if (efsShowDistances) {
-                        // distance label at the midpoint
-                        const mx = (from.x + to.x) / 2
-                        const my = (from.y + to.y) / 2
-                        const label = `${distM.toFixed(1)} m`
-                        context.font = 'bold 12px sans-serif'
-                        context.lineWidth = 3
-                        context.strokeStyle = 'black'
-                        context.strokeText(label, mx + 4, my - 4)
-                        context.fillStyle = 'white'
-                        context.fillText(label, mx + 4, my - 4)
-                    }
-                    context.restore()
-                }
-                // Display the distance at every numbered station. The bay
-                // assessment still samples for its worst case independently.
-                if (boundary?.points?.length >= 2 && (efsShowDistanceArrows || efsShowDistances)) {
-                    stations.forEach((station) => {
-                        const arrow = boundaryDistanceOutward(facePts, station.dist, boundary.points, losPts)
-                        if (arrow.point) {
-                            drawBoundaryArrow(arrow.from, arrow.point, arrow.distance / pxPerM)
-                        } else {
-                            context.save()
-                            context.font = '12px sans-serif'
-                            context.fillStyle = '#b45309'
-                            context.fillText('No perpendicular intersection', station.point.x + 8, station.point.y + 20)
-                            context.restore()
-                        }
-                    })
-                }
-
-                // "Needed boundary" locus (after the calc): offset each gridline
-                // outward by its required distance. The actual boundary must lie
-                // beyond this dashed line everywhere to comply.
-                const activeRequired = efsRequiredByElev[activeIdx]
-                if (efsCalcDone && boundary?.points?.length >= 2
-                    && Array.isArray(activeRequired) && activeRequired.length) {
-                    const requiredPx = activeRequired.map((d) => d * pxPerM)
-                    const line = buildRequiredBoundaryLine(facePts, boundary.points, spacingPx, requiredPx, losPts, activeOpts)
-                    const valid = line.filter((l) => l.point)
-                    if (valid.length >= 2) {
-                        context.save()
-                        const fillOpacity = Number.isFinite(efsRadiationFillOpacity) ? efsRadiationFillOpacity : 0.3
-                        if (fillOpacity > 0) {
-                            context.fillStyle = `rgba(249, 115, 22, ${fillOpacity})`
-                            context.beginPath()
-                            context.moveTo(valid[0].from.x, valid[0].from.y)
-                            for (let i = 0; i < valid.length; i++) context.lineTo(valid[i].point.x, valid[i].point.y)
-                            for (let i = valid.length - 1; i >= 0; i--) context.lineTo(valid[i].from.x, valid[i].from.y)
-                            context.closePath()
-                            context.fill()
-                        }
-                        context.strokeStyle = '#16a34a' // green: the required line
-                        context.lineWidth = efsNeededBoundaryLineWidth // match the configured needed-boundary width
-                        context.setLineDash([8, 5])
-                        context.beginPath()
-                        // Link the extreme ends of the elevation out to the needed boundary locus.
-                        context.moveTo(valid[0].from.x, valid[0].from.y)
-                        context.lineTo(valid[0].point.x, valid[0].point.y)
-                        for (let i = 1; i < valid.length; i++) context.lineTo(valid[i].point.x, valid[i].point.y)
-                        context.lineTo(valid[valid.length - 1].from.x, valid[valid.length - 1].from.y)
-                        context.stroke()
-                        context.setLineDash([])
-                        context.restore()
-                    }
-                }
-
-                // Draw bay yellow squares (and gridline numbers) last so they sit
-                // on top of walls, region shading, arrows, and needed boundary.
-                stations.forEach((st) => {
-                    const r = 5
-                    context.save()
-                    if (efsShowGridSquares) {
-                        context.fillStyle = elementConfig['efsWall']
-                        context.strokeStyle = 'black'
-                        context.lineWidth = 1.5
-                        context.beginPath()
-                        context.rect(st.point.x - r, st.point.y - r, r * 2, r * 2)
-                        context.fill()
-                        context.stroke()
-                    }
-                    if (showGridlineLabels && efsShowGridNumbers) {
-                        const label = String(st.gridline)
-                        context.font = 'bold 12px sans-serif'
-                        context.lineWidth = 3
-                        context.strokeStyle = 'black'
-                        context.strokeText(label, st.point.x + r + 2, st.point.y - r - 2)
-                        context.fillStyle = 'white'
-                        context.fillText(label, st.point.x + r + 2, st.point.y - r - 2)
-                    }
-                    context.restore()
-                })
-            }
+            drawEfsOverlay(context, {
+                elements,
+                pixelsPerMesh,
+                efsColumnSpacing,
+                efsPopupOpen,
+                efsCalcDone,
+                efsActiveElevation,
+                efsProtectedByElev,
+                efsRequiredByElev,
+                efsEndSpacingByElev,
+                efsShowDistanceArrows,
+                efsShowDistances,
+                efsShowGridSquares,
+                efsShowGridNumbers,
+                efsShowBayLabels,
+                efsWallLineWidth,
+                efsArrowLineWidth,
+                efsNeededBoundaryLineWidth,
+                efsRadiationFillOpacity,
+                efsScreenshotMode,
+            })
         }
 
         // Debug: draw decomposed rectangles

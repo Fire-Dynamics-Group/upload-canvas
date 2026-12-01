@@ -1,6 +1,7 @@
 import { useEffect, useState, useTransition } from 'react'
 import useStore from '../store/useStore'
 import EfsPopup from './EfsPopup'
+import EfsExportModal from './EfsExportModal'
 
 const drawingTools = [
     { tool: 'selection', comment: '', label: 'Select', hint: 'Select and edit drawing points', icon: 'M5 3l14 10-7 1-3 7z' },
@@ -44,6 +45,7 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
     const [drawingOpen, setDrawingOpen] = useState(true)
     const [calcOpen, setCalcOpen] = useState(true)
     const [expanded, setExpanded] = useState(false)
+    const [exportOpen, setExportOpen] = useState(false)
     const [pendingAction, setPendingAction] = useState(null)
     const [isPending, startTransition] = useTransition()
 
@@ -189,6 +191,13 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                                     aria-label="Radiation area opacity"
                                 />
                             </label>
+                            <button
+                                type="button"
+                                onClick={() => setExportOpen(true)}
+                                className="mt-2 w-full px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                            >
+                                Export report images
+                            </button>
                         </div>
                     </div>
                 </details>
@@ -274,5 +283,6 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                 <EfsPopup docked />
             </aside>
         )}
+        {exportOpen && <EfsExportModal onClose={() => setExportOpen(false)} />}
     </>
 }

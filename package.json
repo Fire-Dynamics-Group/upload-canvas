@@ -27,6 +27,7 @@
     "file-saver": "^2.0.5",
     "formidable": "^2.1.1",
     "idb-keyval": "^6.2.2",
+    "jszip": "^3.10.2",
     "next": "13.3.1",
     "pdfjs": "^2.5.0",
     "pdfjs-dist": "^3.6.172",

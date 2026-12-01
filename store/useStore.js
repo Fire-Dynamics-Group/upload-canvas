@@ -112,6 +112,12 @@ const useStore = create(persist((set, get) => {
         efsArrowLineWidth: 1.5,
         efsRadiationFillOpacity: 0.3,
         efsScreenshotMode: false,
+        efsExportConfig: {
+            includeOverview: true,
+            rotateHorizontal: true,
+            paddingRatio: 0.15,
+            elevations: {},
+        },
 
         // Fire configuration
         fireHRR: 1000,              // kW
@@ -418,6 +424,16 @@ const useStore = create(persist((set, get) => {
             return { efsRadiationFillOpacity: Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.3 }
         }),
         setEfsScreenshotMode: (v) => set(() => ({ efsScreenshotMode: Boolean(v) })),
+        setEfsExportConfig: (updater) => set((state) => {
+            const current = state.efsExportConfig || {
+                includeOverview: true,
+                rotateHorizontal: true,
+                paddingRatio: 0.15,
+                elevations: {},
+            }
+            const next = typeof updater === 'function' ? updater(current) : { ...current, ...updater }
+            return { efsExportConfig: next }
+        }),
 
         setConvertedPoints: () => set((state) => {
             let tempOrigin = findOriginPixels(state.elements, state.canvasDimensions.height)
@@ -686,6 +702,12 @@ const useStore = create(persist((set, get) => {
         efsArrowLineWidth: 1.5,
         efsRadiationFillOpacity: 0.3,
         efsScreenshotMode: false,
+        efsExportConfig: {
+            includeOverview: true,
+            rotateHorizontal: true,
+            paddingRatio: 0.15,
+            elevations: {},
+        },
                 efsCalcDone: false,
                 pdfData: null,
                 pdfIsGreyscale: false,

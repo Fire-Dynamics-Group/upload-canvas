@@ -31,6 +31,12 @@ export const EFS_SETTINGS_DEFAULTS = {
     efsArrowLineWidth: 1.5,
     efsRadiationFillOpacity: 0.3,
     efsScreenshotMode: false,
+    efsExportConfig: {
+        includeOverview: true,
+        rotateHorizontal: true,
+        paddingRatio: 0.15,
+        elevations: {},
+    },
 }
 
 const toElementIn = (el, i) => ({
