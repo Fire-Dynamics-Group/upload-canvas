@@ -566,6 +566,18 @@ export const downloadEfsReport = async (elevations, isCommercial = true) => {
     saveAs(blob, 'EFS_Report.docx')
 }
 
+// Generate the house-styled BR 187 External Fire Spread Word section (.docx).
+export const downloadEfsBr187Report = async (payload, filename = 'EFS_BR187_Report.docx') => {
+    const resp = await authedFetch(`${API_BASE}/efs/br187-report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    })
+    if (!resp.ok) throw new Error(`Failed to generate EFS BR 187 report: ${resp.status}`)
+    const blob = await resp.blob()
+    saveAs(blob, filename)
+}
+
 
 export const getMacsBatchSummary = async (projectId, batchId) => {
     const resp = await authedFetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/macs-batch/${encodeURIComponent(batchId)}`, { method: 'GET' })
