@@ -2,6 +2,7 @@ import {
     splitIntoElevations,
     gridlineStations,
     polylineLength,
+    pointAtDistanceAlong,
     projectSpanOntoWall,
     baysCoveredBySpan,
     boundaryDistanceOutward,
@@ -9,6 +10,13 @@ import {
     pointToPolylineDistance,
 } from './efsViewFactor'
 import { canvasBays } from './efsCanvasBays'
+import {
+    adjacentColumnsForStation,
+    computeMultiDropShadowStations,
+    hitColumnStation,
+    snapMultiStartTarget,
+    snapToElevation,
+} from './efsColumnPlacement'
 
 export const EFS_ELEMENT_COLORS = {
     efsWall: '#eab308',
@@ -82,6 +90,18 @@ export function drawEfsOverlay(context, {
     efsProtectedByElev = {},
     efsRequiredByElev = {},
     efsEndSpacingByElev = {},
+    efsColumnsByElev = {},
+    efsColumnToolActive = false,
+    efsColumnSubMode = 'single',
+    efsColumnMultiSpacing = 8,
+    efsColumnMultiCount = null,
+    efsColumnMultiStart = null,
+    efsColumnPickingStart = false,
+    efsColumnStartDrag = null,
+    efsColumnHoverPt = null,
+    efsColumnDrag = null,
+    efsSelectedColumns = null,
+    efsColumnMarquee = null,
     efsShowDistanceArrows = true,
     efsShowDistances = true,
     efsShowGridSquares = true,
@@ -109,18 +129,22 @@ export function drawEfsOverlay(context, {
 
     const optsForElev = (idx) => {
         const cfg = efsEndSpacingByElev[idx] || {}
+        const customStations = efsColumnsByElev?.[idx]
         return {
             firstSpacing: cfg.firstEnabled && cfg.firstSpacing > 0 ? Number(cfg.firstSpacing) * pxPerM : undefined,
             lastSpacing: cfg.lastEnabled && cfg.lastSpacing > 0 ? Number(cfg.lastSpacing) * pxPerM : undefined,
+            customStations: Array.isArray(customStations) ? customStations.map((s) => Number(s) * pxPerM) : undefined,
         }
     }
     const activeOpts = optsForElev(activeIdx)
     const stations = gridlineStations(facePts, spacingPx, activeOpts)
 
-    canvasBays(wall.points, spacingM, pxPerM, efsEndSpacingByElev).forEach((segment) => {
-        const isOtherElev = efsScreenshotMode && segment.elevation !== activeIdx
+    canvasBays(wall.points, spacingM, pxPerM, efsEndSpacingByElev, efsColumnsByElev).forEach((segment) => {
+        const isOtherElev = (efsScreenshotMode || efsColumnToolActive) && segment.elevation !== activeIdx
+        const isFocusedColumnElev = efsColumnToolActive && segment.elevation === activeIdx
         const protectedBay = (efsProtectedByElev[segment.elevation] || []).includes(segment.bay)
         context.save()
+        if (isFocusedColumnElev) context.globalAlpha = 0.3
         context.strokeStyle = isOtherElev ? '#94a3b8' : (protectedBay ? '#2563eb' : '#ef4444')
         context.lineWidth = efsWallLineWidth
         context.beginPath()
@@ -128,6 +152,7 @@ export function drawEfsOverlay(context, {
         context.lineTo(segment.b.x, segment.b.y)
         context.stroke()
         if (!isOtherElev) {
+            context.globalAlpha = 1
             const labelParts = []
             if (efsShowBayLabels) labelParts.push(`${protectedBay ? 'P' : 'U'}${segment.bay}`)
             if (efsShowDistances) labelParts.push(`${segment.length.toFixed(2)} m`)
@@ -242,7 +267,7 @@ export function drawEfsOverlay(context, {
         context.restore()
     }
 
-    if (boundary?.points?.length >= 2 && (efsShowDistanceArrows || efsShowDistances)) {
+    if (!efsColumnToolActive && boundary?.points?.length >= 2 && (efsShowDistanceArrows || efsShowDistances)) {
         stations.forEach((station) => {
             const arrow = boundaryDistanceOutward(facePts, station.dist, boundary.points, losPts)
             if (arrow.point) {
@@ -258,7 +283,7 @@ export function drawEfsOverlay(context, {
     }
 
     const activeRequired = efsRequiredByElev[activeIdx]
-    if (efsCalcDone && boundary?.points?.length >= 2 && Array.isArray(activeRequired) && activeRequired.length) {
+    if (!efsColumnToolActive && efsCalcDone && boundary?.points?.length >= 2 && Array.isArray(activeRequired) && activeRequired.length) {
         const requiredPx = activeRequired.map((d) => d * pxPerM)
         const line = buildRequiredBoundaryLine(facePts, boundary.points, spacingPx, requiredPx, losPts, activeOpts)
         const valid = line.filter((l) => l.point)
@@ -311,4 +336,275 @@ export function drawEfsOverlay(context, {
         }
         context.restore()
     })
+
+    const drawOverlayPill = (x, y, text, bg = 'rgba(15, 23, 42, 0.88)', fg = '#ffffff') => {
+        context.save()
+        context.font = 'bold 11px sans-serif'
+        const padX = 7
+        const w = context.measureText(text).width + padX * 2
+        const h = 20
+        const bx = x - w / 2
+        const by = y - h - 10
+        context.fillStyle = bg
+        context.beginPath()
+        if (typeof context.roundRect === 'function') {
+            context.roundRect(bx, by, w, h, 4)
+        } else {
+            context.rect(bx, by, w, h)
+        }
+        context.fill()
+        context.fillStyle = fg
+        context.fillText(text, bx + padX, by + 14)
+        context.restore()
+    }
+
+    if (efsSelectedColumns?.indices?.length > 0 && elevations[efsSelectedColumns.elevIdx]?.points?.length >= 2) {
+        const selIdx = efsSelectedColumns.elevIdx
+        const selFacePts = elevations[selIdx].points
+        const selOpts = optsForElev(selIdx)
+        const selStations = gridlineStations(selFacePts, spacingPx, selOpts)
+        const selInteriorPx = selStations.slice(1, -1).map((s) => s.dist)
+        const deltaPx = (efsColumnDrag && efsColumnDrag.elevIdx === selIdx && efsColumnDrag.deltaM != null)
+            ? efsColumnDrag.deltaM * pxPerM
+            : 0
+        let sumX = 0
+        let sumY = 0
+        let count = 0
+        efsSelectedColumns.indices.forEach((idx) => {
+            const dPx = selInteriorPx[idx]
+            if (dPx == null) return
+            const pt = pointAtDistanceAlong(selFacePts, dPx + deltaPx)
+            sumX += pt.x
+            sumY += pt.y
+            count++
+            context.save()
+            context.beginPath()
+            context.arc(pt.x, pt.y, 10, 0, Math.PI * 2)
+            context.fillStyle = 'rgba(37, 99, 235, 0.25)'
+            context.strokeStyle = '#2563eb'
+            context.lineWidth = 2.5
+            context.fill()
+            context.stroke()
+            context.restore()
+        })
+        if (count > 0 && !efsColumnDrag) {
+            const cx = sumX / count
+            const cy = sumY / count
+            const label = count === 1
+                ? '1 selected · Drag or Del'
+                : `${count} selected · Drag to move · Del to remove`
+            drawOverlayPill(cx, cy - 8, label, 'rgba(37, 99, 235, 0.94)')
+        }
+    }
+
+    if (efsColumnMarquee) {
+        const x = Math.min(efsColumnMarquee.x1, efsColumnMarquee.x2)
+        const y = Math.min(efsColumnMarquee.y1, efsColumnMarquee.y2)
+        const w = Math.abs(efsColumnMarquee.x2 - efsColumnMarquee.x1)
+        const h = Math.abs(efsColumnMarquee.y2 - efsColumnMarquee.y1)
+        context.save()
+        context.fillStyle = 'rgba(37, 99, 235, 0.12)'
+        context.strokeStyle = '#2563eb'
+        context.lineWidth = 1.5
+        context.setLineDash([5, 4])
+        context.fillRect(x, y, w, h)
+        context.strokeRect(x, y, w, h)
+        context.restore()
+    }
+
+    if (efsColumnToolActive && facePts.length >= 2) {
+        const faceWidthM = faceWidthPx / pxPerM
+        const stationsM = stations.map((s) => s.dist / pxPerM)
+        const existingInteriorM = stationsM.slice(1, -1)
+
+        const drawPill = (x, y, text, bg = 'rgba(15, 23, 42, 0.88)', fg = '#ffffff') => {
+            context.save()
+            context.font = 'bold 11px sans-serif'
+            const padX = 7
+            const w = context.measureText(text).width + padX * 2
+            const h = 20
+            const bx = x - w / 2
+            const by = y - h - 10
+            context.fillStyle = bg
+            context.beginPath()
+            if (typeof context.roundRect === 'function') {
+                context.roundRect(bx, by, w, h, 4)
+            } else {
+                context.rect(bx, by, w, h)
+            }
+            context.fill()
+            context.fillStyle = fg
+            context.fillText(text, bx + padX, by + 14)
+            context.restore()
+        }
+
+        const drawShadowDot = (pt, active = true) => {
+            context.save()
+            context.beginPath()
+            context.arc(pt.x, pt.y, active ? 7 : 6, 0, Math.PI * 2)
+            if (active) {
+                context.fillStyle = 'rgba(37, 99, 235, 0.35)'
+                context.strokeStyle = '#2563eb'
+                context.lineWidth = 2
+                context.fill()
+                context.stroke()
+            } else {
+                context.fillStyle = 'rgba(148, 163, 184, 0.22)'
+                context.strokeStyle = 'rgba(100, 116, 139, 0.65)'
+                context.lineWidth = 1.5
+                context.setLineDash([3, 3])
+                context.fill()
+                context.stroke()
+            }
+            context.restore()
+        }
+
+        const drawSingleGuides = (distM, pt, excludeIdx = -1) => {
+            const filteredM = excludeIdx >= 0
+                ? [0, ...existingInteriorM.filter((_, idx) => idx !== excludeIdx), faceWidthM]
+                : stationsM
+            const adj = adjacentColumnsForStation(filteredM, distM)
+            const leftPt = pointAtDistanceAlong(facePts, adj.leftM * pxPerM)
+            const rightPt = pointAtDistanceAlong(facePts, adj.rightM * pxPerM)
+
+            // Adjacent left/right bay labels
+            drawPill((leftPt.x + pt.x) / 2, (leftPt.y + pt.y) / 2 - 4, `${adj.leftBayM.toFixed(2)} m`, 'rgba(37, 99, 235, 0.9)')
+            drawPill((pt.x + rightPt.x) / 2, (pt.y + rightPt.y) / 2 - 4, `${adj.rightBayM.toFixed(2)} m`, 'rgba(37, 99, 235, 0.9)')
+
+            // Extreme distance pill near the shadow dot
+            const parts = []
+            if (adj.leftM > 1e-4) parts.push(`Start: ${adj.fromStartM.toFixed(2)} m`)
+            if (adj.rightM < faceWidthM - 1e-4) parts.push(`End: ${adj.fromEndM.toFixed(2)} m`)
+            if (parts.length > 0) {
+                drawPill(pt.x, pt.y + 34, parts.join(' · '), 'rgba(15, 23, 42, 0.88)')
+            }
+        }
+
+        if (efsColumnDrag && efsColumnDrag.elevIdx === activeIdx) {
+            const pt = pointAtDistanceAlong(facePts, efsColumnDrag.distM * pxPerM)
+            drawShadowDot(pt, true)
+            drawSingleGuides(efsColumnDrag.distM, pt, efsColumnDrag.interiorIndex)
+        } else if (efsColumnSubMode === 'multi') {
+            const multiSpacing = Number(efsColumnMultiSpacing) > 0 ? Number(efsColumnMultiSpacing) : spacingM
+            const snapped = efsColumnHoverPt ? snapToElevation(facePts, efsColumnHoverPt, pxPerM) : null
+            if (efsColumnPickingStart) {
+                // Highlight both extremes and existing columns as snap targets
+                [0, ...existingInteriorM, faceWidthM].forEach((s) => {
+                    const pt = pointAtDistanceAlong(facePts, s * pxPerM)
+                    context.save()
+                    context.beginPath()
+                    context.arc(pt.x, pt.y, 7, 0, Math.PI * 2)
+                    context.fillStyle = 'rgba(16, 185, 129, 0.25)'
+                    context.strokeStyle = '#059669'
+                    context.lineWidth = 2
+                    context.fill()
+                    context.stroke()
+                    context.restore()
+                })
+                const target = efsColumnHoverPt ? snapMultiStartTarget(facePts, stationsM, efsColumnHoverPt, pxPerM, 12) : null
+                if (target) {
+                    const pt = target.point
+                    context.save()
+                    context.beginPath()
+                    context.arc(pt.x, pt.y, 8, 0, Math.PI * 2)
+                    context.fillStyle = 'rgba(16, 185, 129, 0.45)'
+                    context.strokeStyle = '#059669'
+                    context.lineWidth = 2.5
+                    context.fill()
+                    context.stroke()
+                    context.restore()
+                    drawSingleGuides(target.distM, pt)
+                    drawPill(pt.x, pt.y - 6, `Click to start here (${target.distM.toFixed(2)} m)`, 'rgba(5, 150, 105, 0.92)')
+                }
+                return
+            }
+            const isCustomized = Array.isArray(efsColumnsByElev?.[activeIdx])
+            const anchorInteriorM = isCustomized ? existingInteriorM : []
+            const effectiveStart = (efsColumnStartDrag && efsColumnStartDrag.elevIdx === activeIdx)
+                ? { distM: efsColumnStartDrag.distM, dir: efsColumnStartDrag.dir }
+                : efsColumnMultiStart
+            const preview = computeMultiDropShadowStations(
+                anchorInteriorM,
+                faceWidthM,
+                multiSpacing,
+                snapped ? snapped.distM : null,
+                efsColumnMultiCount,
+                effectiveStart,
+            )
+            // Draw Start anchor ring
+            const startPt = pointAtDistanceAlong(facePts, preview.anchorM * pxPerM)
+            const hoveringStart = efsColumnHoverPt && Math.hypot(efsColumnHoverPt.x - startPt.x, efsColumnHoverPt.y - startPt.y) <= 12
+            context.save()
+            context.beginPath()
+            context.arc(startPt.x, startPt.y, hoveringStart || efsColumnStartDrag ? 9 : 8, 0, Math.PI * 2)
+            if (hoveringStart || efsColumnStartDrag) {
+                context.fillStyle = 'rgba(16, 185, 129, 0.3)'
+                context.fill()
+            }
+            context.strokeStyle = '#059669'
+            context.lineWidth = 2.5
+            context.stroke()
+            context.restore()
+
+            preview.dimmedStations.forEach((s) => {
+                drawShadowDot(pointAtDistanceAlong(facePts, s * pxPerM), false)
+            })
+            preview.activeStations.forEach((s) => {
+                drawShadowDot(pointAtDistanceAlong(facePts, s * pxPerM), true)
+            })
+            if (efsColumnStartDrag) {
+                drawSingleGuides(preview.anchorM, startPt)
+                drawPill(startPt.x, startPt.y - 8, `Start: ${preview.anchorM.toFixed(2)} m`, 'rgba(5, 150, 105, 0.92)')
+            } else if (hoveringStart) {
+                drawSingleGuides(preview.anchorM, startPt)
+                drawPill(startPt.x, startPt.y - 8, `Start (${preview.anchorM.toFixed(1)} m) · Drag to move`, 'rgba(5, 150, 105, 0.92)')
+            } else {
+                // Show adjacent bay distance from Start anchor (if not on an existing station)
+                // and from the last active shadow dot to the next existing column/extreme.
+                const anchorOnExisting = stationsM.some((s) => Math.abs(s - preview.anchorM) < 1e-4)
+                if (!anchorOnExisting && preview.anchorM > 1e-4 && preview.anchorM < faceWidthM - 1e-4) {
+                    const adjAnchor = adjacentColumnsForStation(stationsM, preview.anchorM)
+                    const oppM = preview.dir === 1 ? adjAnchor.leftM : adjAnchor.rightM
+                    const oppBayM = preview.dir === 1 ? adjAnchor.leftBayM : adjAnchor.rightBayM
+                    const oppPt = pointAtDistanceAlong(facePts, oppM * pxPerM)
+                    drawPill((oppPt.x + startPt.x) / 2, (oppPt.y + startPt.y) / 2 - 4, `${oppBayM.toFixed(2)} m`, 'rgba(5, 150, 105, 0.9)')
+                }
+                if (preview.activeStations.length > 0) {
+                    const lastDotM = preview.activeStations[preview.activeStations.length - 1]
+                    const adjLast = adjacentColumnsForStation(stationsM, lastDotM)
+                    const nextM = preview.dir === 1 ? adjLast.rightM : adjLast.leftM
+                    const nextBayM = preview.dir === 1 ? adjLast.rightBayM : adjLast.leftBayM
+                    const lastPt = pointAtDistanceAlong(facePts, lastDotM * pxPerM)
+                    const nextPt = pointAtDistanceAlong(facePts, nextM * pxPerM)
+                    drawPill((lastPt.x + nextPt.x) / 2, (lastPt.y + nextPt.y) / 2 - 4, `${nextBayM.toFixed(2)} m`, 'rgba(37, 99, 235, 0.9)')
+                }
+                const anchorPt = snapped?.point || (preview.activeStations.length
+                    ? pointAtDistanceAlong(facePts, preview.activeStations[preview.activeStations.length - 1] * pxPerM)
+                    : pointAtDistanceAlong(facePts, faceWidthPx / 2))
+                const dirArrow = preview.dir === -1 ? '←' : '→'
+                const label = preview.candidates.length === 0
+                    ? 'No remaining space on elevation'
+                    : `Drop ${preview.activeCount} of ${preview.candidates.length} · ${multiSpacing.toFixed(1)} m (${dirArrow})`
+                drawPill(anchorPt.x, anchorPt.y - 6, label)
+            }
+        } else if (efsColumnHoverPt) {
+            const hit = hitColumnStation(facePts, existingInteriorM, efsColumnHoverPt, pxPerM, 12)
+            if (hit) {
+                context.save()
+                context.beginPath()
+                context.arc(hit.point.x, hit.point.y, 10, 0, Math.PI * 2)
+                context.strokeStyle = '#2563eb'
+                context.lineWidth = 2.5
+                context.stroke()
+                context.restore()
+                drawPill(hit.point.x, hit.point.y - 8, 'Drag to move · Right-click to remove')
+            } else {
+                const snapped = snapToElevation(facePts, efsColumnHoverPt, pxPerM)
+                if (snapped && snapped.distM > 0.05 && snapped.distM < faceWidthM - 0.05) {
+                    drawShadowDot(snapped.point, true)
+                    drawSingleGuides(snapped.distM, snapped.point)
+                }
+            }
+        }
+    }
 }

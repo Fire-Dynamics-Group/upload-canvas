@@ -384,6 +384,26 @@ export function columnPositions(width, spacing, { firstSpacing, lastSpacing } = 
     return xs
 }
 
+// Resolve column gridline x-positions: if `customStations` (array of interior
+// stations) is supplied, return [0, ...sortedInterior, width]; otherwise fall
+// back to the uniform `columnPositions` generator.
+export function resolveColumnPositions(width, spacing, { firstSpacing, lastSpacing, customStations } = {}) {
+    if (!(width > 0)) return [0]
+    if (Array.isArray(customStations)) {
+        const sorted = customStations
+            .map(Number)
+            .filter((s) => Number.isFinite(s) && s > 1e-6 && s < width - 1e-6)
+            .sort((a, b) => a - b)
+        const out = [0]
+        for (const s of sorted) {
+            if (s - out[out.length - 1] > 1e-4) out.push(s)
+        }
+        out.push(width)
+        return out
+    }
+    return columnPositions(width, spacing, { firstSpacing, lastSpacing })
+}
+
 // Golden-section search for the maximum of a (locally unimodal) function on
 // [lo, hi]. Used to refine the worst margin / required distance inside a bay.
 function goldenSectionMax(f, lo, hi, iters = 40) {
@@ -550,7 +570,7 @@ function subtractBands(intervals, bands) {
 // to whole bays: any bay the span touches is included (so a region extends into
 // the next bay if it crosses a column line). 1-indexed bay numbers.
 export function baysCoveredBySpan(width, spacing, start, end, opts = {}) {
-    const xs = columnPositions(width, spacing, opts)
+    const xs = resolveColumnPositions(width, spacing, opts)
     const lo = Math.min(start, end)
     const hi = Math.max(start, end)
     const bays = []
@@ -572,8 +592,8 @@ export function projectSpanOntoWall(wallPoints, regionPoints) {
 // per-bay status for labelling, the conflict bays (protected/unprotected bands
 // overlapping vertically -> apply neither there), and the bays locked out of
 // auto-suggest (those carrying an unprotected band).
-export function buildEmitter({ width, spacing, height, protectedBays = [], regions = [], firstSpacing, lastSpacing }) {
-    const xs = columnPositions(width, spacing, { firstSpacing, lastSpacing })
+export function buildEmitter({ width, spacing, height, protectedBays = [], regions = [], firstSpacing, lastSpacing, customStations }) {
+    const xs = resolveColumnPositions(width, spacing, { firstSpacing, lastSpacing, customStations })
     const nBays = xs.length - 1
     const protectedSet = new Set(protectedBays)
 
@@ -633,12 +653,12 @@ export function buildEmitter({ width, spacing, height, protectedBays = [], regio
 // blanket fixed-step sampling). Protected bays are compliant by construction.
 export function assessElevationBays({
     wallPoints, boundaryPoints, height, T, spacing, protectedBays = [], regions = [],
-    firstSpacing, lastSpacing, buildingPoints, targetIs = DEFAULT_TARGET_IS,
+    firstSpacing, lastSpacing, buildingPoints, targetIs = DEFAULT_TARGET_IS, customStations,
 }) {
     if (!wallPoints || wallPoints.length < 2) {
         throw new Error('assessElevationBays requires a wall line of >= 2 points')
     }
-    if (!(height > 0) || !(spacing > 0)) {
+    if (!(height > 0) || (!Array.isArray(customStations) && !(spacing > 0))) {
         throw new Error('assessElevationBays requires positive height and spacing')
     }
     // Full building outline for the line-of-sight test (so this face's normal
@@ -652,7 +672,7 @@ export function assessElevationBays({
     // bays from #8). Unprotected bands are constraints/labels, not emitter
     // changes. With no regions this reduces to the unprotected-bays emitter.
     const { pieces, bayStatus, conflictBays, lockedBays, nBays, xs } = buildEmitter({
-        width, spacing, height, protectedBays, regions, firstSpacing, lastSpacing,
+        width, spacing, height, protectedBays, regions, firstSpacing, lastSpacing, customStations,
     })
     const statusByBay = Object.fromEntries(bayStatus.map((s) => [s.bay, s]))
 
@@ -771,11 +791,11 @@ export function assessElevationBays({
 // compliance was achieved, and the final assessment.
 export function suggestProtection({
     wallPoints, boundaryPoints, height, T, spacing, cornersFirst = true, regions = [],
-    firstSpacing, lastSpacing, buildingPoints, targetIs = DEFAULT_TARGET_IS,
+    firstSpacing, lastSpacing, buildingPoints, targetIs = DEFAULT_TARGET_IS, customStations,
 }) {
     const run = (protectedBays) => assessElevationBays({
         wallPoints, boundaryPoints, height, T, spacing, protectedBays, regions,
-        firstSpacing, lastSpacing, buildingPoints, targetIs,
+        firstSpacing, lastSpacing, buildingPoints, targetIs, customStations,
     })
     let assessment = run([])
     if (!assessment.hasBoundary) {
@@ -921,9 +941,10 @@ export function bre135ElevationsFromWall(wallPoints, boundaryPoints, sampleStep 
 // Arc-length stations of the column gridlines along the wall: 0, spacing, ...,
 // width (the far edge is always included). Returns [{ gridline, dist, point }].
 export function gridlineStations(wallPoints, spacing, opts = {}) {
-    if (!wallPoints || wallPoints.length < 2 || !(spacing > 0)) return []
+    if (!wallPoints || wallPoints.length < 2) return []
+    if (!Array.isArray(opts.customStations) && !(spacing > 0)) return []
     const width = polylineLength(wallPoints)
-    return columnPositions(width, spacing, opts).map((dist, i) => ({
+    return resolveColumnPositions(width, spacing, opts).map((dist, i) => ({
         gridline: i + 1,
         dist,
         point: pointAtDistanceAlong(wallPoints, dist),

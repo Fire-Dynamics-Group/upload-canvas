@@ -23,7 +23,7 @@ export const MODE_TOOLS = {
     fdsGen: ['selection', 'scale', 'polyline', 'rect', 'point'],
     radiation: ['selection', 'scale', 'polyline', 'point'],
     timeEq: ['selection', 'scale', 'polyline'],
-    efs: ['selection', 'scale', 'polyline', 'efsBay'],
+    efs: ['selection', 'scale', 'polyline', 'efsColumn', 'efsBay'],
 }
 
 export function isCommentAllowedForMode(mode, comment) {

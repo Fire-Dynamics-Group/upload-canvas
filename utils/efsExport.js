@@ -331,9 +331,11 @@ export async function renderElevationImage({
     const pxPerM = (state.pixelsPerMesh || 1) * 10
     const spacingPx = Number(state.efsColumnSpacing || 8) * pxPerM
     const cfg = (state.efsEndSpacingByElev || {})[elevationIndex] || {}
+    const customStations = (state.efsColumnsByElev || {})[elevationIndex]
     const endOpts = {
         firstSpacing: cfg.firstEnabled && cfg.firstSpacing > 0 ? Number(cfg.firstSpacing) * pxPerM : undefined,
         lastSpacing: cfg.lastEnabled && cfg.lastSpacing > 0 ? Number(cfg.lastSpacing) * pxPerM : undefined,
+        customStations: Array.isArray(customStations) ? customStations.map((s) => Number(s) * pxPerM) : undefined,
     }
 
     // Auto-calculate required distances if this elevation hasn't been run yet.
