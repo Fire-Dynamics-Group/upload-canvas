@@ -769,6 +769,8 @@ const useStore = create(persist((set, get) => {
                 efsProtectedByElev: {},
                 efsRequiredByElev: {},
                 efsEndSpacingByElev: {},
+                efsColumnsByElev: {},
+                efsSelectedColumns: null,
                 efsRegionConfig: {},
         // EFS report-image display options (canvas overlay visibility & line widths).
         efsShowScaleGrid: true,

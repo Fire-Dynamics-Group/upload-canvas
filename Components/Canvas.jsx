@@ -2008,7 +2008,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         }
         if (currentMode === 'efs' && tool === 'efsBay') {
             const wall = elements.find(el => el.comments === 'efsWall')
-            const bay = hitCanvasBay(canvasBays(wall?.points || [], Number(efsColumnSpacing), pixelsPerMesh * 10, efsEndSpacingByElev), canvasPoint(event, canvasRef.current), canvasSnapThreshold(10, zoom))
+            const bay = hitCanvasBay(canvasBays(wall?.points || [], Number(efsColumnSpacing), pixelsPerMesh * 10, efsEndSpacingByElev, efsColumnsByElev), canvasPoint(event, canvasRef.current), canvasSnapThreshold(10, zoom))
             if (bay) {
                 const state = useStore.getState()
                 state.setEfsActiveElevation(bay.elevation)
