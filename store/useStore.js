@@ -96,6 +96,16 @@ const useStore = create(persist((set, get) => {
         // Optional custom end-bay spacing per elevation (tick-box driven):
         // { [elevIdx]: { firstEnabled, firstSpacing, lastEnabled, lastSpacing } }.
         efsEndSpacingByElev: {},
+        // Optional explicit interior column stations (metres) per elevation:
+        // { [elevIdx]: number[] }. When unset, falls back to uniform spacing.
+        efsColumnsByElev: {},
+        // Ephemeral UI state for Columns placement mode:
+        efsColumnSubMode: 'single', // 'single' | 'multi'
+        efsColumnMultiSpacing: 8,
+        efsColumnMultiCount: null, // null = all remaining shadow dots
+        efsColumnMultiStart: null, // null = auto, or { distM, dir: 1 | -1 }
+        efsColumnPickingStart: false, // true when clicking canvas to choose multi-drop start
+        efsSelectedColumns: null, // null or { elevIdx, indices: number[] }
         // Per-region vertical band (issue #11), keyed by the drawn region
         // element's id: { base, top } in metres (default 0..elevation height).
         efsRegionConfig: {},
@@ -286,15 +296,18 @@ const useStore = create(persist((set, get) => {
         // if tool not selection; set selection to null
         setTool: (newTool) => {
             set(() => {
-                if (newTool != 'selection') 
+                const keepColSel = newTool === 'selection' || newTool === 'efsColumn'
+                if (newTool != 'selection')
                 return {
                     tool: sanitizeToolForMode(get().currentMode, newTool),
                     comment: sanitizeCommentForMode(get().currentMode, get().comment),
                     selectedElement: null,
+                    efsSelectedColumns: keepColSel ? get().efsSelectedColumns : null,
                 }
                 return {
                     tool: sanitizeToolForMode(get().currentMode, newTool),
                     comment: sanitizeCommentForMode(get().currentMode, get().comment),
+                    efsSelectedColumns: keepColSel ? get().efsSelectedColumns : null,
                 }
             }
             )
@@ -355,9 +368,19 @@ const useStore = create(persist((set, get) => {
         setPixelsPerMesh: (pxPerMesh) => set(() => ({
             pixelsPerMesh: pxPerMesh
         })),
-        // Changing the column spacing re-lays the bays, so any protected-bay
-        // selection (indexed by bay) no longer maps — clear it for all faces.
-        setEfsColumnSpacing: (v) => set(() => ({ efsColumnSpacing: v, efsProtectedByElev: {}, efsRequiredByElev: {} })),
+        // Changing the column spacing re-lays the bays on uniform elevations, so clear
+        // protected/required state only for elevations without custom columns.
+        setEfsColumnSpacing: (v) => set((state) => {
+            const nextProt = {}
+            const nextReq = {}
+            for (const [k, cols] of Object.entries(state.efsColumnsByElev || {})) {
+                if (Array.isArray(cols)) {
+                    if (state.efsProtectedByElev?.[k] !== undefined) nextProt[k] = state.efsProtectedByElev[k]
+                    if (state.efsRequiredByElev?.[k] !== undefined) nextReq[k] = state.efsRequiredByElev[k]
+                }
+            }
+            return { efsColumnSpacing: v, efsProtectedByElev: nextProt, efsRequiredByElev: nextReq }
+        }),
         setEfsHeight: (v) => set(() => ({ efsHeight: v })),
         setEfsFireTempC: (v) => set(() => ({ efsFireTempC: v })),
         setEfsSprinklered: (enabled) => set((state) => {
@@ -375,7 +398,12 @@ const useStore = create(persist((set, get) => {
         // regions re-snap to the new bays on the next assessment.)
         setEfsPopupOpen: (v) => set(() => ({ efsPopupOpen: v })),
         setEfsCalcDone: (v) => set(() => ({ efsCalcDone: v })),
-        setEfsActiveElevation: (i) => set(() => ({ efsActiveElevation: i })),
+        setEfsActiveElevation: (i) => set(() => ({
+            efsActiveElevation: i,
+            efsColumnMultiStart: null,
+            efsColumnPickingStart: false,
+            efsSelectedColumns: null,
+        })),
         // Protected bays per elevation (issues #8/#10): the shared set the manual
         // table toggles and the auto-suggester read/write, keyed by face index.
         setEfsProtectedForElev: (i, bays) => set((state) => ({
@@ -394,6 +422,55 @@ const useStore = create(persist((set, get) => {
         setEfsCornersFirst: (v) => set(() => ({ efsCornersFirst: v })),
         setEfsEndSpacingForElev: (i, patch) => set((state) => ({
             efsEndSpacingByElev: { ...state.efsEndSpacingByElev, [i]: { ...state.efsEndSpacingByElev[i], ...patch } },
+        })),
+        setEfsColumnsForElev: (i, stations, protectedRemapped = undefined) => set((state) => {
+            const nextCols = { ...state.efsColumnsByElev, [i]: stations }
+            const nextReq = { ...state.efsRequiredByElev }
+            delete nextReq[i]
+            const nextProt = protectedRemapped !== undefined
+                ? { ...state.efsProtectedByElev, [i]: protectedRemapped }
+                : state.efsProtectedByElev
+            return {
+                efsColumnsByElev: nextCols,
+                efsRequiredByElev: nextReq,
+                efsProtectedByElev: nextProt,
+                efsSelectedColumns: null,
+            }
+        }),
+        resetEfsColumnsForElev: (i) => set((state) => {
+            const nextCols = { ...state.efsColumnsByElev }
+            delete nextCols[i]
+            const nextReq = { ...state.efsRequiredByElev }
+            delete nextReq[i]
+            const nextProt = { ...state.efsProtectedByElev }
+            delete nextProt[i]
+            return {
+                efsColumnsByElev: nextCols,
+                efsRequiredByElev: nextReq,
+                efsProtectedByElev: nextProt,
+                efsSelectedColumns: null,
+            }
+        }),
+        setEfsSelectedColumns: (sel) => set(() => ({
+            efsSelectedColumns: sel,
+        })),
+        setEfsColumnSubMode: (mode) => set(() => ({
+            efsColumnSubMode: mode === 'multi' ? 'multi' : 'single',
+        })),
+        setEfsColumnMultiSpacing: (v) => set(() => ({
+            efsColumnMultiSpacing: v,
+            efsColumnMultiCount: null,
+        })),
+        setEfsColumnMultiCount: (v) => set(() => ({
+            efsColumnMultiCount: v == null ? null : Math.max(1, Math.floor(Number(v))),
+        })),
+        setEfsColumnMultiStart: (start) => set(() => ({
+            efsColumnMultiStart: start,
+            efsColumnMultiCount: null,
+            efsColumnPickingStart: false,
+        })),
+        setEfsColumnPickingStart: (v) => set(() => ({
+            efsColumnPickingStart: Boolean(v),
         })),
         setEfsRegionBand: (id, band) => set((state) => ({
             efsRegionConfig: { ...state.efsRegionConfig, [id]: { ...state.efsRegionConfig[id], ...band } },
@@ -692,6 +769,8 @@ const useStore = create(persist((set, get) => {
                 efsProtectedByElev: {},
                 efsRequiredByElev: {},
                 efsEndSpacingByElev: {},
+                efsColumnsByElev: {},
+                efsSelectedColumns: null,
                 efsRegionConfig: {},
         // EFS report-image display options (canvas overlay visibility & line widths).
         efsShowScaleGrid: true,

@@ -2,11 +2,15 @@ import { useEffect, useState, useTransition } from 'react'
 import useStore from '../store/useStore'
 import EfsPopup from './EfsPopup'
 import EfsExportModal from './EfsExportModal'
+import { polylineLength, splitIntoElevations } from '../utils/efsViewFactor'
+import { computeMultiDropShadowStations, normaliseInteriorStations, remapProtectedBays, resolveElevationStations } from '../utils/efsColumnPlacement'
+import { assessCanvasElevation, endOptions } from '../utils/efsCanvasBays'
 
 const drawingTools = [
     { tool: 'selection', comment: '', label: 'Select', hint: 'Select and edit drawing points', icon: 'M5 3l14 10-7 1-3 7z' },
     { tool: 'polyline', comment: 'efsWall', label: 'Build wall', hint: 'Draw the building outline', icon: 'M4 20V5h16v15M4 12h16M12 5v7M8 12v8M16 12v8' },
     { tool: 'polyline', comment: 'efsBoundary', label: 'Build boundary', hint: 'Draw the relevant boundary', icon: 'M3 5v14M21 5v14M3 12h3m3 0h3m3 0h3m2 0h1' },
+    { tool: 'efsColumn', comment: '', label: 'Columns', hint: 'Place or adjust columns on active elevation', icon: 'M6 4v16M12 4v16M18 4v16M3 12h18' },
     { tool: 'efsBay', comment: '', label: 'Set protection', hint: 'Click a segment to switch P / U', icon: 'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM12 3v18' },
 ]
 
@@ -29,6 +33,26 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
     const neededBoundaryLineWidth = useStore(s => s.efsNeededBoundaryLineWidth)
     const arrowLineWidth = useStore(s => s.efsArrowLineWidth)
     const radiationFillOpacity = useStore(s => s.efsRadiationFillOpacity)
+    const activeElevation = useStore(s => s.efsActiveElevation)
+    const setActiveElevation = useStore(s => s.setEfsActiveElevation)
+    const efsColumnSpacing = useStore(s => s.efsColumnSpacing)
+    const efsEndSpacingByElev = useStore(s => s.efsEndSpacingByElev)
+    const efsColumnsByElev = useStore(s => s.efsColumnsByElev)
+    const setEfsColumnsForElev = useStore(s => s.setEfsColumnsForElev)
+    const resetEfsColumnsForElev = useStore(s => s.resetEfsColumnsForElev)
+    const columnSubMode = useStore(s => s.efsColumnSubMode)
+    const setColumnSubMode = useStore(s => s.setEfsColumnSubMode)
+    const multiSpacing = useStore(s => s.efsColumnMultiSpacing)
+    const setMultiSpacing = useStore(s => s.setEfsColumnMultiSpacing)
+    const multiCount = useStore(s => s.efsColumnMultiCount)
+    const setMultiCount = useStore(s => s.setEfsColumnMultiCount)
+    const multiStart = useStore(s => s.efsColumnMultiStart)
+    const setMultiStart = useStore(s => s.setEfsColumnMultiStart)
+    const pickingStart = useStore(s => s.efsColumnPickingStart)
+    const setPickingStart = useStore(s => s.setEfsColumnPickingStart)
+    const selectedColumns = useStore(s => s.efsSelectedColumns)
+    const setSelectedColumns = useStore(s => s.setEfsSelectedColumns)
+    const efsCalcDone = useStore(s => s.efsCalcDone)
     const setShowScaleGrid = useStore(s => s.setEfsShowScaleGrid)
     const setShowDistanceArrows = useStore(s => s.setEfsShowDistanceArrows)
     const setShowDistances = useStore(s => s.setEfsShowDistances)
@@ -47,6 +71,7 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
     const [expanded, setExpanded] = useState(false)
     const [exportOpen, setExportOpen] = useState(false)
     const [pendingAction, setPendingAction] = useState(null)
+    const [lastWiped, setLastWiped] = useState(null)
     const [isPending, startTransition] = useTransition()
 
     useEffect(() => {
@@ -111,8 +136,327 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                     <span><i style={{ background: '#ef4444' }} />Unprotected</span>
                 </div>
                 <p className="text-xs text-slate-500 leading-relaxed mb-4">
-                    {tool === 'efsBay' ? 'Set column spacing on the right, then click a wall segment. Column distances update after each click.' : tool === 'polyline' ? 'Click to add points. Press Enter to finish the line.' : 'Select a drawing point to edit it. Use the middle mouse button or two-finger scroll to pan and Ctrl + wheel to zoom.'}
+                    {tool === 'efsColumn'
+                        ? (columnSubMode === 'multi'
+                            ? 'Shadow dots preview along the locked elevation. Sweep your cursor or adjust count, then click to drop.'
+                            : 'Click along the locked elevation to drop a column. Drag dots to move, or right-click to remove.')
+                        : tool === 'efsBay'
+                            ? 'Set column spacing on the right, then click a wall segment. Column distances update after each click.'
+                            : tool === 'polyline'
+                                ? 'Click to add points. Press Enter to finish the line.'
+                                : 'Click or box-drag columns to move or delete, or select a drawing point to edit it.'}
                 </p>
+                {(selectedColumns?.indices?.length > 0 || (tool !== 'efsColumn' && lastWiped)) && (() => {
+                    const selCount = selectedColumns?.indices?.length || 0
+                    const handleRemoveSelected = () => {
+                        if (!selCount) return
+                        const st = useStore.getState()
+                        const wallEl = (st.elements || []).find((el) => el.comments === 'efsWall')
+                        const elevs = wallEl?.points?.length >= 2 ? splitIntoElevations(wallEl.points) : []
+                        const face = elevs[selectedColumns.elevIdx]
+                        if (!face) return
+                        const pxPerM = (st.pixelsPerMesh || 1) * 10
+                        const faceWidthM = polylineLength(face.points) / pxPerM
+                        if (!(faceWidthM > 0)) return
+                        const opts = endOptions(st.efsEndSpacingByElev?.[selectedColumns.elevIdx])
+                        const oldXs = resolveElevationStations(faceWidthM, Number(st.efsColumnSpacing) || 8, st.efsColumnsByElev?.[selectedColumns.elevIdx], opts)
+                        const oldInterior = oldXs.slice(1, -1)
+                        const delSet = new Set(selectedColumns.indices)
+                        const nextInterior = oldInterior.filter((_, idx) => !delSet.has(idx))
+                        const newXs = [0, ...nextInterior, faceWidthM]
+                        const remappedProt = remapProtectedBays(oldXs, newXs, st.efsProtectedByElev?.[selectedColumns.elevIdx] || [])
+                        setLastWiped({
+                            label: `Removed ${selCount} ${selCount === 1 ? 'column' : 'columns'}`,
+                            prevCols: st.efsColumnsByElev,
+                            prevProt: st.efsProtectedByElev,
+                        })
+                        setEfsColumnsForElev(selectedColumns.elevIdx, nextInterior, remappedProt)
+                        if (st.efsCalcDone) {
+                            st.setConvertedPoints()
+                            const res = assessCanvasElevation(useStore.getState(), selectedColumns.elevIdx)
+                            if (res) st.setEfsRequiredForElev(selectedColumns.elevIdx, res.requiredByStation)
+                        }
+                    }
+
+                    const handleUndoBar = () => {
+                        if (!lastWiped) return
+                        useStore.setState({
+                            efsColumnsByElev: lastWiped.prevCols,
+                            efsProtectedByElev: lastWiped.prevProt,
+                            efsRequiredByElev: {},
+                        })
+                        setLastWiped(null)
+                        if (efsCalcDone) {
+                            const st = useStore.getState()
+                            st.setConvertedPoints()
+                            const res = assessCanvasElevation(useStore.getState(), activeElevation)
+                            if (res) st.setEfsRequiredForElev(activeElevation, res.requiredByStation)
+                        }
+                    }
+
+                    return (
+                        <div className="mb-3 space-y-1.5 text-xs">
+                            {selCount > 0 && (
+                                <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-2">
+                                    <span className="font-medium text-slate-800">
+                                        {selCount} {selCount === 1 ? 'column' : 'columns'} selected
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={handleRemoveSelected}
+                                            className="rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-700"
+                                        >
+                                            Remove
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedColumns(null)}
+                                            className="rounded border border-slate-300 bg-white px-1.5 py-1 text-slate-600 hover:bg-slate-100"
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                            {tool !== 'efsColumn' && lastWiped && (
+                                <div className="flex items-center justify-between gap-2 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-900">
+                                    <span>{lastWiped.label}</span>
+                                    <button
+                                        type="button"
+                                        onClick={handleUndoBar}
+                                        className="font-semibold underline hover:text-amber-700"
+                                    >
+                                        Undo
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )
+                })()}
+                {tool === 'efsColumn' && (() => {
+                    const wallEl = (elements || []).find(el => el.comments === 'efsWall')
+                    const elevations = wallEl?.points?.length >= 2 ? splitIntoElevations(wallEl.points) : []
+                    const activeIdx = elevations.length ? Math.min(activeElevation, elevations.length - 1) : 0
+                    const face = elevations[activeIdx]
+                    const pxPerM = (scale || 1) * 10
+                    const faceWidthM = face ? polylineLength(face.points) / pxPerM : 0
+                    const endOpts = endOptions(efsEndSpacingByElev[activeIdx])
+                    const fullStationsM = faceWidthM > 0
+                        ? resolveElevationStations(faceWidthM, Number(efsColumnSpacing) || 8, efsColumnsByElev[activeIdx], endOpts)
+                        : [0]
+                    const existingInteriorM = fullStationsM.slice(1, -1)
+                    const isCustomized = Array.isArray(efsColumnsByElev[activeIdx])
+                    const anchorInteriorM = isCustomized ? existingInteriorM : []
+                    const multiSp = Number(multiSpacing) > 0 ? Number(multiSpacing) : (Number(efsColumnSpacing) || 8)
+                    const preview = faceWidthM > 0
+                        ? computeMultiDropShadowStations(anchorInteriorM, faceWidthM, multiSp, null, multiCount, multiStart)
+                        : { anchorM: 0, dir: 1, candidates: [], activeCount: 0, activeStations: [] }
+
+                    const reassessIfNeeded = () => {
+                        if (!efsCalcDone) return
+                        const st = useStore.getState()
+                        st.setConvertedPoints()
+                        const res = assessCanvasElevation(useStore.getState(), activeIdx)
+                        if (res) st.setEfsRequiredForElev(activeIdx, res.requiredByStation)
+                    }
+
+                    const handleCommitMulti = () => {
+                        if (!face || !preview.activeStations.length) return
+                        const next = normaliseInteriorStations([...anchorInteriorM, ...preview.activeStations], faceWidthM)
+                        setLastWiped(null)
+                        setEfsColumnsForElev(activeIdx, next)
+                        setMultiCount(null)
+                        setMultiStart(null)
+                        reassessIfNeeded()
+                    }
+
+                    const handleWipeElevation = () => {
+                        if (!face || existingInteriorM.length === 0) return
+                        const st = useStore.getState()
+                        setLastWiped({
+                            label: elevations.length > 1 ? `Elevation ${activeIdx + 1} wiped` : 'Columns wiped',
+                            prevCols: st.efsColumnsByElev,
+                            prevProt: st.efsProtectedByElev,
+                        })
+                        setEfsColumnsForElev(activeIdx, [], [])
+                        reassessIfNeeded()
+                    }
+
+                    const handleUndoWipe = () => {
+                        if (!lastWiped) return
+                        useStore.setState({
+                            efsColumnsByElev: lastWiped.prevCols,
+                            efsProtectedByElev: lastWiped.prevProt,
+                            efsRequiredByElev: {},
+                        })
+                        setLastWiped(null)
+                        reassessIfNeeded()
+                    }
+
+                    return (
+                        <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-xs space-y-2.5">
+                            <div className="flex items-center justify-between">
+                                <span className="font-semibold text-slate-800">
+                                    {elevations.length > 1 ? `Elevation ${activeIdx + 1} locked` : 'Active elevation'}
+                                </span>
+                                {elevations.length > 1 && (
+                                    <div className="flex gap-1">
+                                        {elevations.map((_, idx) => (
+                                            <button
+                                                key={idx}
+                                                type="button"
+                                                onClick={() => setActiveElevation(idx)}
+                                                className={`px-1.5 py-0.5 rounded font-medium ${idx === activeIdx ? 'bg-blue-600 text-white' : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'}`}
+                                            >
+                                                {idx + 1}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="grid grid-cols-2 gap-1 rounded bg-white p-0.5 border border-slate-200">
+                                <button
+                                    type="button"
+                                    aria-pressed={columnSubMode === 'single'}
+                                    onClick={() => setColumnSubMode('single')}
+                                    className={`py-1.5 rounded font-medium ${columnSubMode === 'single' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                                >
+                                    Single (by eye)
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-pressed={columnSubMode === 'multi'}
+                                    onClick={() => setColumnSubMode('multi')}
+                                    className={`py-1.5 rounded font-medium ${columnSubMode === 'multi' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                                >
+                                    Multi-drop
+                                </button>
+                            </div>
+                            {columnSubMode === 'multi' && (
+                                <div className="space-y-2">
+                                    <div className="space-y-1">
+                                        <div className="flex items-center justify-between text-slate-700">
+                                            <span>Start point</span>
+                                            <span className="font-medium text-emerald-700 tabular-nums">
+                                                {preview.anchorM <= 1e-4 ? '0 m' : preview.anchorM >= faceWidthM - 1e-4 ? 'End' : `${preview.anchorM.toFixed(1)} m`}
+                                            </span>
+                                        </div>
+                                        <div className="grid grid-cols-3 gap-1">
+                                            <button
+                                                type="button"
+                                                disabled={!face}
+                                                onClick={() => setMultiStart({ distM: 0, dir: 1 })}
+                                                className={`py-1 rounded border text-[11px] font-medium ${multiStart && multiStart.distM <= 1e-4 ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'}`}
+                                            >
+                                                0 m
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={!face}
+                                                onClick={() => setMultiStart({ distM: faceWidthM, dir: -1 })}
+                                                className={`py-1 rounded border text-[11px] font-medium ${multiStart && multiStart.distM >= faceWidthM - 1e-4 ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'}`}
+                                            >
+                                                End
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={!face}
+                                                aria-pressed={pickingStart}
+                                                onClick={() => setPickingStart(!pickingStart)}
+                                                className={`py-1 rounded border text-[11px] font-medium ${pickingStart ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'}`}
+                                            >
+                                                {pickingStart ? 'Picking…' : 'Pick wall'}
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <label className="flex items-center justify-between gap-2 text-slate-700">
+                                        <span>Spacing (m)</span>
+                                        <input
+                                            type="number"
+                                            min="0.5"
+                                            step="0.5"
+                                            value={multiSpacing}
+                                            onChange={(e) => setMultiSpacing(e.target.value)}
+                                            className="w-20 rounded border border-slate-300 bg-white px-2 py-1 text-right"
+                                        />
+                                    </label>
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-slate-700">
+                                        <span>Shadow dots</span>
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                aria-label="Reduce column count"
+                                                disabled={preview.activeCount <= 1}
+                                                onClick={() => setMultiCount(Math.max(1, preview.activeCount - 1))}
+                                                className="px-1.5 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
+                                            >
+                                                -
+                                            </button>
+                                            <span className="min-w-[2.4rem] text-center font-medium tabular-nums">
+                                                {preview.activeCount}/{preview.candidates.length}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                aria-label="Increase column count"
+                                                disabled={preview.activeCount >= preview.candidates.length}
+                                                onClick={() => setMultiCount(Math.min(preview.candidates.length, preview.activeCount + 1))}
+                                                className="px-1.5 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100 disabled:opacity-40"
+                                            >
+                                                +
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setMultiCount(null)}
+                                                className="px-1.5 py-0.5 rounded border border-slate-300 bg-white hover:bg-slate-100"
+                                            >
+                                                All
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={!face || preview.activeCount === 0}
+                                        onClick={handleCommitMulti}
+                                        className="w-full rounded bg-blue-600 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-40"
+                                    >
+                                        Drop {preview.activeCount} {preview.activeCount === 1 ? 'column' : 'columns'}
+                                    </button>
+                                </div>
+                            )}
+                            {lastWiped && (
+                                <div className="flex items-center justify-between gap-2 rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-amber-900">
+                                    <span>{lastWiped.label}</span>
+                                    <button
+                                        type="button"
+                                        onClick={handleUndoWipe}
+                                        className="font-semibold underline hover:text-amber-700"
+                                    >
+                                        Undo
+                                    </button>
+                                </div>
+                            )}
+                            <div className="flex gap-1.5 pt-1 border-t border-blue-200/70">
+                                <button
+                                    type="button"
+                                    disabled={!face || existingInteriorM.length === 0}
+                                    onClick={handleWipeElevation}
+                                    className="flex-1 rounded border border-rose-200 bg-white py-1 font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+                                >
+                                    Wipe columns
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={!face || efsColumnsByElev[activeIdx] === undefined}
+                                    onClick={() => { setLastWiped(null); resetEfsColumnsForElev(activeIdx); reassessIfNeeded() }}
+                                    className="flex-1 rounded border border-slate-300 bg-white py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                                >
+                                    Reset ({efsColumnSpacing} m)
+                                </button>
+                            </div>
+                        </div>
+                    )
+                })()}
                 <details className="text-xs border-t border-slate-200 pt-3">
                     <summary className="cursor-pointer font-medium">Partial-height regions</summary>
                     <p className="text-slate-500 mt-2">Draw a region, then set its vertical band in the calculation panel.</p>

@@ -1,16 +1,23 @@
 import { splitIntoElevations, gridlineStations, pointToPolylineDistance, polylineLength, projectSpanOntoWall, baysCoveredBySpan, assessElevationBays, celsiusToKelvin } from './efsViewFactor'
 
-export function endOptions(config = {}, scale = 1) {
+export function endOptions(config = {}, scale = 1, customStations = undefined) {
     return {
         firstSpacing: config.firstEnabled && config.firstSpacing > 0 ? Number(config.firstSpacing) * scale : undefined,
         lastSpacing: config.lastEnabled && config.lastSpacing > 0 ? Number(config.lastSpacing) * scale : undefined,
+        customStations: Array.isArray(customStations) ? customStations.map((s) => Number(s) * scale) : undefined,
     }
 }
 
-export function canvasBays(points, spacing, pixelsPerMetre, endSpacing = {}) {
-    if (!(spacing > 0) || !(pixelsPerMetre > 0)) return []
+export function canvasBays(points, spacing, pixelsPerMetre, endSpacing = {}, columnsByElev = {}) {
+    if (!(pixelsPerMetre > 0)) return []
     return splitIntoElevations(points).flatMap((face, elevation) => {
-        const stations = gridlineStations(face.points, spacing * pixelsPerMetre, endOptions(endSpacing[elevation], pixelsPerMetre))
+        const customStations = columnsByElev?.[elevation]
+        if (!Array.isArray(customStations) && !(spacing > 0)) return []
+        const stations = gridlineStations(
+            face.points,
+            spacing * pixelsPerMetre,
+            endOptions(endSpacing[elevation], pixelsPerMetre, customStations),
+        )
         return stations.slice(1).map((station, index) => {
             const a = stations[index].point
             const b = station.point
@@ -36,8 +43,9 @@ export function assessCanvasElevation(state, index) {
     const face = faces[index]
     const height = Number(state.efsHeight)
     const spacing = Number(state.efsColumnSpacing)
-    if (!face || !(height > 0) || !(spacing > 0)) return null
-    const opts = endOptions(state.efsEndSpacingByElev[index])
+    const customStations = state.efsColumnsByElev?.[index]
+    if (!face || !(height > 0) || (!Array.isArray(customStations) && !(spacing > 0))) return null
+    const opts = endOptions(state.efsEndSpacingByElev[index], 1, customStations)
     const regions = []
     for (const el of state.convertedPoints) {
         if (!['efsProtected', 'efsUnprotected'].includes(el.comments) || !el.finalPoints?.length) continue

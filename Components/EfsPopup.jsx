@@ -61,6 +61,9 @@ const EfsPopup = ({ onClose, docked = false }) => {
     // Optional custom end-bay spacing per elevation (tick boxes).
     const endSpacingByElev = useStore((state) => state.efsEndSpacingByElev)
     const setEndSpacingForElev = useStore((state) => state.setEfsEndSpacingForElev)
+    const columnsByElev = useStore((state) => state.efsColumnsByElev)
+    const resetEfsColumnsForElev = useStore((state) => state.resetEfsColumnsForElev)
+    const setTool = useStore((state) => state.setTool)
     // Region bands (issue #11), keyed by drawn region element id.
     const regionConfig = useStore((state) => state.efsRegionConfig)
     const setRegionBand = useStore((state) => state.setEfsRegionBand)
@@ -171,7 +174,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
         const face = elevations[idx]
         if (!face) { setError('No elevation at that tab.'); return null }
         const faceWidth = polylineLength(face.points)
-        const opts = endOpts(endSpacingByElev[idx] || {})
+        const opts = { ...endOpts(endSpacingByElev[idx] || {}), customStations: columnsByElev?.[idx] }
         const regions = regionsForFace(face, faceWidth, inp.sp, inp.h, opts)
         const res = assessElevationBays({
             wallPoints: face.points,
@@ -183,6 +186,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
             regions,
             firstSpacing: opts.firstSpacing,
             lastSpacing: opts.lastSpacing,
+            customStations: opts.customStations,
             buildingPoints: wall.finalPoints,
         })
         res._regions = regions
@@ -229,7 +233,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
         const timer = setTimeout(() => assessElev(active, protectedBays), 150)
         return () => clearTimeout(timer)
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [docked, convertedPoints, active, protectedByElev, height, columnSpacing, fireTempC, endSpacingByElev, regionConfig, efsCalcDone])
+    }, [docked, convertedPoints, active, protectedByElev, height, columnSpacing, fireTempC, endSpacingByElev, columnsByElev, regionConfig, efsCalcDone])
 
     function switchTab(i) {
         setActiveElev(i)
@@ -255,7 +259,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
         }
         const face = elevations[active]
         const faceWidth = polylineLength(face.points)
-        const opts = endOpts(endCfg)
+        const opts = { ...endOpts(endCfg), customStations: columnsByElev?.[active] }
         const regions = regionsForFace(face, faceWidth, inp.sp, inp.h, opts)
         const sug = suggestProtection({
             wallPoints: face.points,
@@ -267,6 +271,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
             regions,
             firstSpacing: opts.firstSpacing,
             lastSpacing: opts.lastSpacing,
+            customStations: opts.customStations,
             buildingPoints: wall.finalPoints,
         })
         setProtectedForElev(active, sug.protectedBays)
@@ -463,48 +468,77 @@ const EfsPopup = ({ onClose, docked = false }) => {
                         {sprinklered ? 'The temperature above is adjusted for sprinklers and used in the calculation. Switch off to convert it back.' : 'Switch on to convert the temperature above to its sprinklered equivalent.'}
                     </p>
                 </div>
-                {numberField('Column spacing (m)', columnSpacing, setColumnSpacing)}
+                {Array.isArray(columnsByElev?.[active]) ? (
+                    <div className="mb-3 rounded border border-blue-200 bg-blue-50/60 p-2.5 text-xs space-y-2">
+                        <div className="flex items-center justify-between">
+                            <span className="font-semibold text-slate-800">Custom columns active</span>
+                            <span className="text-slate-600">
+                                {columnsByElev[active].length} interior · {columnsByElev[active].length + 1} {columnsByElev[active].length === 0 ? 'bay' : 'bays'}
+                            </span>
+                        </div>
+                        <div className="flex gap-1.5">
+                            <button
+                                type="button"
+                                onClick={() => setTool('efsColumn')}
+                                className="flex-1 rounded border border-blue-300 bg-white py-1 font-medium text-blue-700 hover:bg-blue-50"
+                            >
+                                Edit columns
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => resetEfsColumnsForElev(active)}
+                                className="flex-1 rounded border border-slate-300 bg-white py-1 text-slate-700 hover:bg-slate-100"
+                            >
+                                Reset to {columnSpacing} m
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <>
+                        {numberField('Column spacing (m)', columnSpacing, setColumnSpacing)}
 
-                {/* Custom end-bay spacing for the active elevation (tick boxes). */}
-                <div className="mb-3 text-sm space-y-1">
-                    <p className="text-xs text-gray-500">End bays{elevations.length > 1 ? ` (Elevation ${elevations[active]?.index})` : ''}</p>
-                    <div className="flex items-center gap-2">
-                        <label className="flex items-center gap-1">
-                            <input
-                                type="checkbox"
-                                checked={!!endCfg.firstEnabled}
-                                onChange={(e) => updateEndSpacing({ firstEnabled: e.target.checked, firstSpacing: endCfg.firstSpacing ?? columnSpacing })}
-                            />
-                            Custom first bay
-                        </label>
-                        {endCfg.firstEnabled && (
-                            <input
-                                type="number"
-                                value={endCfg.firstSpacing ?? columnSpacing}
-                                onChange={(e) => updateEndSpacing({ firstSpacing: e.target.value })}
-                                className="w-20 border border-gray-300 px-2 py-1 rounded"
-                            />
-                        )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <label className="flex items-center gap-1">
-                            <input
-                                type="checkbox"
-                                checked={!!endCfg.lastEnabled}
-                                onChange={(e) => updateEndSpacing({ lastEnabled: e.target.checked, lastSpacing: endCfg.lastSpacing ?? columnSpacing })}
-                            />
-                            Custom last bay
-                        </label>
-                        {endCfg.lastEnabled && (
-                            <input
-                                type="number"
-                                value={endCfg.lastSpacing ?? columnSpacing}
-                                onChange={(e) => updateEndSpacing({ lastSpacing: e.target.value })}
-                                className="w-20 border border-gray-300 px-2 py-1 rounded"
-                            />
-                        )}
-                    </div>
-                </div>
+                        {/* Custom end-bay spacing for the active elevation (tick boxes). */}
+                        <div className="mb-3 text-sm space-y-1">
+                            <p className="text-xs text-gray-500">End bays{elevations.length > 1 ? ` (Elevation ${elevations[active]?.index})` : ''}</p>
+                            <div className="flex items-center gap-2">
+                                <label className="flex items-center gap-1">
+                                    <input
+                                        type="checkbox"
+                                        checked={!!endCfg.firstEnabled}
+                                        onChange={(e) => updateEndSpacing({ firstEnabled: e.target.checked, firstSpacing: endCfg.firstSpacing ?? columnSpacing })}
+                                    />
+                                    Custom first bay
+                                </label>
+                                {endCfg.firstEnabled && (
+                                    <input
+                                        type="number"
+                                        value={endCfg.firstSpacing ?? columnSpacing}
+                                        onChange={(e) => updateEndSpacing({ firstSpacing: e.target.value })}
+                                        className="w-20 border border-gray-300 px-2 py-1 rounded"
+                                    />
+                                )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <label className="flex items-center gap-1">
+                                    <input
+                                        type="checkbox"
+                                        checked={!!endCfg.lastEnabled}
+                                        onChange={(e) => updateEndSpacing({ lastEnabled: e.target.checked, lastSpacing: endCfg.lastSpacing ?? columnSpacing })}
+                                    />
+                                    Custom last bay
+                                </label>
+                                {endCfg.lastEnabled && (
+                                    <input
+                                        type="number"
+                                        value={endCfg.lastSpacing ?? columnSpacing}
+                                        onChange={(e) => updateEndSpacing({ lastSpacing: e.target.value })}
+                                        className="w-20 border border-gray-300 px-2 py-1 rounded"
+                                    />
+                                )}
+                            </div>
+                        </div>
+                    </>
+                )}
 
                 <p className="text-xs text-gray-500 mb-3">Radiation threshold fixed at 12.6 kW/m² (BR 187).</p>
 
