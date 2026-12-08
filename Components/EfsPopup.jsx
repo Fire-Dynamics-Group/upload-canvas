@@ -578,7 +578,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
 
                 {error && <p className="text-red-600 text-sm mb-2">{error}</p>}
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className={docked ? 'sticky top-0 z-10 bg-white py-2 -mx-2 px-2 mb-2 border-b border-slate-200 flex flex-wrap items-center gap-2' : 'flex flex-wrap items-center gap-2'}>
                     <button className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg" onClick={handleRun}>
                         Run Calc
                     </button>

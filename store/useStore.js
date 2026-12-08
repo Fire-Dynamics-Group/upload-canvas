@@ -106,6 +106,11 @@ const useStore = create(persist((set, get) => {
         efsColumnMultiStart: null, // null = auto, or { distM, dir: 1 | -1 }
         efsColumnPickingStart: false, // true when clicking canvas to choose multi-drop start
         efsSelectedColumns: null, // null or { elevIdx, indices: number[] }
+        // Warehouse GA plan overlay/switcher for EFS column placement:
+        efsActivePlan: 'site', // 'site' | 'ga'
+        efsGaPlan: null, // { pdfData, width, height, fileName }
+        efsGaAlignment: null, // { siteA, siteB, gaA, gaB, scale, angle }
+        efsGaAlignStep: null, // null | { step: 1 | 2, siteA, siteB, gaA? }
         // Per-region vertical band (issue #11), keyed by the drawn region
         // element's id: { base, top } in metres (default 0..elevation height).
         efsRegionConfig: {},
@@ -454,6 +459,25 @@ const useStore = create(persist((set, get) => {
         setEfsSelectedColumns: (sel) => set(() => ({
             efsSelectedColumns: sel,
         })),
+        setEfsActivePlan: (plan) => set(() => ({
+            efsActivePlan: plan === 'ga' ? 'ga' : 'site',
+        })),
+        setEfsGaPlan: (gaPlan) => set(() => ({
+            efsGaPlan: gaPlan,
+        })),
+        setEfsGaAlignment: (alignment) => set(() => ({
+            efsGaAlignment: alignment,
+            efsGaAlignStep: null,
+        })),
+        setEfsGaAlignStep: (step) => set(() => ({
+            efsGaAlignStep: step,
+        })),
+        clearEfsGaPlan: () => set(() => ({
+            efsActivePlan: 'site',
+            efsGaPlan: null,
+            efsGaAlignment: null,
+            efsGaAlignStep: null,
+        })),
         setEfsColumnSubMode: (mode) => set(() => ({
             efsColumnSubMode: mode === 'multi' ? 'multi' : 'single',
         })),
@@ -771,6 +795,10 @@ const useStore = create(persist((set, get) => {
                 efsEndSpacingByElev: {},
                 efsColumnsByElev: {},
                 efsSelectedColumns: null,
+                efsActivePlan: 'site',
+                efsGaPlan: null,
+                efsGaAlignment: null,
+                efsGaAlignStep: null,
                 efsRegionConfig: {},
         // EFS report-image display options (canvas overlay visibility & line widths).
         efsShowScaleGrid: true,

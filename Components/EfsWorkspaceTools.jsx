@@ -1,10 +1,11 @@
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import useStore from '../store/useStore'
 import EfsPopup from './EfsPopup'
 import EfsExportModal from './EfsExportModal'
 import { polylineLength, splitIntoElevations } from '../utils/efsViewFactor'
 import { computeMultiDropShadowStations, normaliseInteriorStations, remapProtectedBays, resolveElevationStations } from '../utils/efsColumnPlacement'
 import { assessCanvasElevation, endOptions } from '../utils/efsCanvasBays'
+import { renderPdfToImageData } from '../utils/renderPdfToImageData'
 
 const drawingTools = [
     { tool: 'selection', comment: '', label: 'Select', hint: 'Select and edit drawing points', icon: 'M5 3l14 10-7 1-3 7z' },
@@ -52,7 +53,18 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
     const setPickingStart = useStore(s => s.setEfsColumnPickingStart)
     const selectedColumns = useStore(s => s.efsSelectedColumns)
     const setSelectedColumns = useStore(s => s.setEfsSelectedColumns)
+    const activePlan = useStore(s => s.efsActivePlan)
+    const setActivePlan = useStore(s => s.setEfsActivePlan)
+    const gaPlan = useStore(s => s.efsGaPlan)
+    const setGaPlan = useStore(s => s.setEfsGaPlan)
+    const gaAlignment = useStore(s => s.efsGaAlignment)
+    const setGaAlignment = useStore(s => s.setEfsGaAlignment)
+    const gaAlignStep = useStore(s => s.efsGaAlignStep)
+    const setGaAlignStep = useStore(s => s.setEfsGaAlignStep)
+    const clearGaPlan = useStore(s => s.clearEfsGaPlan)
     const efsCalcDone = useStore(s => s.efsCalcDone)
+    const gaInputRef = useRef(null)
+    const [gaLoading, setGaLoading] = useState(false)
     const setShowScaleGrid = useStore(s => s.setEfsShowScaleGrid)
     const setShowDistanceArrows = useStore(s => s.setEfsShowDistanceArrows)
     const setShowDistances = useStore(s => s.setEfsShowDistances)
@@ -93,9 +105,40 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
 
     const choose = (nextTool, nextComment) => {
         const state = useStore.getState()
+        if (nextTool === 'polyline' || nextTool === 'efsBay') {
+            state.setEfsActivePlan('site')
+        }
         state.setSelectedElement(null)
         state.setTool(nextTool)
         state.setComment(nextComment)
+    }
+
+    const startGaAlignment = () => {
+        setGaAlignment(null)
+        setActivePlan('site')
+        setGaAlignStep({ phase: 'site', step: 1 })
+    }
+
+    const handleGaFileChange = async (e) => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (!file) return
+        setGaLoading(true)
+        try {
+            const buf = await file.arrayBuffer()
+            const rendered = await renderPdfToImageData(buf)
+            setGaPlan({ ...rendered, fileName: file.name })
+            const wallEl = (useStore.getState().elements || []).find((el) => el.comments === 'efsWall')
+            if (wallEl?.points?.length >= 2) {
+                setGaAlignment(null)
+                setActivePlan('site')
+                setGaAlignStep({ phase: 'site', step: 1 })
+            } else {
+                setActivePlan('ga')
+            }
+        } finally {
+            setGaLoading(false)
+        }
     }
 
     return <>
@@ -120,16 +163,114 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                     </button>
                 </div>
                 {drawingOpen ? <>
-                <div className="space-y-2 mt-5">
+                <div className="sticky top-0 z-10 bg-white -mx-[14px] px-[14px] -mt-[18px] pt-[14px] pb-2 border-b border-slate-100">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-2 text-xs space-y-2">
+                    <div className="grid grid-cols-2 gap-1 rounded bg-white p-0.5 border border-slate-200">
+                        <button
+                            type="button"
+                            aria-pressed={activePlan === 'site'}
+                            onClick={() => setActivePlan('site')}
+                            className={`py-1.5 rounded font-medium ${activePlan === 'site' ? 'bg-slate-800 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                        >
+                            Site Plan
+                        </button>
+                        <button
+                            type="button"
+                            aria-pressed={activePlan === 'ga'}
+                            disabled={gaLoading}
+                            onClick={() => (gaPlan ? setActivePlan('ga') : gaInputRef.current?.click())}
+                            className={`py-1.5 rounded font-medium ${activePlan === 'ga' ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+                        >
+                            {gaLoading ? 'Loading…' : (gaPlan ? 'GA Plan' : '+ Add GA')}
+                        </button>
+                    </div>
+                    <input
+                        ref={gaInputRef}
+                        type="file"
+                        accept=".pdf"
+                        className="hidden"
+                        onChange={handleGaFileChange}
+                    />
+                    {gaPlan && (() => {
+                        const hasWall = Boolean((elements || []).find((el) => el.comments === 'efsWall')?.points?.length >= 2)
+                        if (gaAlignStep) {
+                            const isSite = gaAlignStep.phase === 'site'
+                            return (
+                                <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-emerald-900 space-y-1.5">
+                                    <div className="font-semibold">
+                                        {isSite
+                                            ? `Site Plan: Pick corner ${gaAlignStep.step} of 2`
+                                            : `GA Plan: Match corner ${gaAlignStep.step} of 2`}
+                                    </div>
+                                    <p className="text-[11px] opacity-80">
+                                        {isSite
+                                            ? 'Drop 2 corners on Site Plan — then we jump to GA.'
+                                            : 'Click the same 2 corners on the GA Plan.'}
+                                    </p>
+                                    <button
+                                        type="button"
+                                        onClick={() => setGaAlignStep(null)}
+                                        className="rounded border border-emerald-400 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-emerald-100"
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            )
+                        }
+                        if (activePlan !== 'ga') return null
+                        if (!gaAlignment) {
+                            return (
+                                <div className="space-y-1.5">
+                                    {!hasWall ? (
+                                        <p className="text-[11px] text-amber-700">Draw building wall on Site Plan first to align GA.</p>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={startGaAlignment}
+                                            className="w-full rounded bg-emerald-600 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                                        >
+                                            Align GA (2 clicks)
+                                        </button>
+                                    )}
+                                </div>
+                            )
+                        }
+                        return (
+                            <div className="flex items-center justify-between gap-1 text-[11px] text-slate-600">
+                                <span className="truncate" title={gaPlan.fileName}>
+                                    Aligned (×{gaAlignment.scale.toFixed(2)})
+                                </span>
+                                <div className="flex gap-1 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={startGaAlignment}
+                                        className="rounded border border-slate-300 bg-white px-1.5 py-0.5 hover:bg-slate-100"
+                                    >
+                                        Re-align
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={clearGaPlan}
+                                        className="rounded border border-rose-200 bg-white px-1.5 py-0.5 text-rose-700 hover:bg-rose-50"
+                                    >
+                                        Remove
+                                    </button>
+                                </div>
+                            </div>
+                        )
+                    })()}
+                </div>
+                <div className="space-y-1 mt-2.5">
                     {drawingTools.map(item => {
                         const active = tool === item.tool && (item.tool !== 'polyline' || comment === item.comment)
                         return <button key={item.label} type="button" aria-pressed={active}
                             className={`efs-tool-button ${active ? 'is-active' : ''}`}
                             onClick={() => choose(item.tool, item.comment)}>
                             <svg className="efs-tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={item.icon} /></svg>
-                            <span><span className="block font-semibold">{item.label}</span><span className="block text-xs mt-1 opacity-75">{item.hint}</span></span>
+                            <span><span className="block font-semibold">{item.label}</span><span className="block text-xs mt-0.5 opacity-75">{item.hint}</span></span>
                         </button>
                     })}
+                </div>
                 </div>
                 <div className="efs-protection-key">
                     <span><i style={{ background: '#2563eb' }} />Protected</span>

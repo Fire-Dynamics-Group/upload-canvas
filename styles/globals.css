@@ -52,7 +52,7 @@
 .efs-tool-rail-button .efs-tool-icon { margin: 0; }
 .efs-panel-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .efs-panel-eyebrow { font-size: 10px; font-weight: 700; letter-spacing: .12em; color: #64748b; }
-.efs-tool-button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 10px; text-align: left; font-size: 13px; border: 1px solid transparent; border-radius: 10px; }
+.efs-tool-button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; text-align: left; font-size: 13px; border: 1px solid transparent; border-radius: 10px; }
 .efs-tool-button:hover { background: #f1f5f9; }
 .efs-tool-button.is-active { color: #1d4ed8; background: #eff6ff; border-color: #bfdbfe; }
 .efs-tool-button:focus-visible, .efs-secondary-button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }

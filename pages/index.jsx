@@ -178,7 +178,10 @@ export default function Home() {
   const highlightedLandingId = useStore((state) => state.highlightedLandingId)
   const setPdfData = useStore((state) => state.setPdfData)
   const pdfData = useStore((state) => state.pdfData)
+  const isPdfGreyscale = useStore((state) => state.isPdfGreyscale)
   const toggleIsPdfGreyscale = useStore((state) => state.toggleIsPdfGreyscale)
+  const efsActivePlan = useStore((state) => state.efsActivePlan)
+  const efsGaPlan = useStore((state) => state.efsGaPlan)
   const resetProject = useStore((state) => state.resetProject)
 
   // Project persistence state
@@ -364,6 +367,23 @@ export default function Home() {
     )
     window.scrollTo({ left, top, behavior: 'smooth' })
   }, [highlightedDoorId, highlightedExtractId, highlightedInletId, highlightedLandingId, elements])
+
+  const showingGaPlan = currentMode === 'efs' && efsActivePlan === 'ga' && Boolean(efsGaPlan?.pdfData)
+  const activeDimensions = showingGaPlan
+    ? { width: efsGaPlan.width, height: efsGaPlan.height }
+    : canvasDimensions
+
+  useEffect(() => {
+    const canvas = pdfCanvasRefLocal.current
+    if (!canvas) return
+    const activePdf = showingGaPlan ? efsGaPlan?.pdfData : pdfData
+    const img = activePdf ? (isPdfGreyscale ? activePdf.greyscaled : activePdf.coloured) : null
+    if (!img) return
+    if (canvas.width !== img.width) canvas.width = img.width
+    if (canvas.height !== img.height) canvas.height = img.height
+    const ctx = canvas.getContext('2d')
+    if (ctx) ctx.putImageData(img, 0, 0)
+  }, [showingGaPlan, efsGaPlan, pdfData, isPdfGreyscale])
 
   console.log("elements log: ", elements)
 
@@ -752,7 +772,7 @@ export default function Home() {
       <div
         ref={stageRef}
         className={selectedFile ? `relative ${currentMode === 'efs' && tool !== 'scale' && viewMode === '2d' ? 'efs-canvas-stage' : ''}` : undefined}
-        style={selectedFile ? { width: canvasDimensions.width * canvasZoom, height: canvasDimensions.height * canvasZoom } : undefined}
+        style={selectedFile ? { width: activeDimensions.width * canvasZoom, height: activeDimensions.height * canvasZoom } : undefined}
       >
         { isLoadingFromServer ? (
           <div className="flex flex-col items-center justify-center min-h-screen gap-4">
@@ -769,7 +789,7 @@ export default function Home() {
         ) : selectedFile ? (<>
           <Canvas
             zoom={canvasZoom}
-            dimensions={canvasDimensions}
+            dimensions={activeDimensions}
             isDevMode={dev_mode}
             />
         </>
@@ -799,7 +819,7 @@ export default function Home() {
             behind the dashboard and the user has to scroll past it. */}
         <canvas
         ref={pdfCanvasRefLocal}
-        style={selectedFile ? { width: canvasDimensions.width * canvasZoom, height: canvasDimensions.height * canvasZoom } : undefined}
+        style={selectedFile ? { width: activeDimensions.width * canvasZoom, height: activeDimensions.height * canvasZoom } : undefined}
         className={selectedFile ? 'absolute top-0 left-0 z-0 block pointer-events-none' : 'hidden'}
         />
       </div>

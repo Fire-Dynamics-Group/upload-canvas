@@ -18,6 +18,7 @@ export const EFS_SETTINGS_DEFAULTS = {
     efsRequiredByElev: {},
     efsEndSpacingByElev: {},
     efsColumnsByElev: {},
+    efsGaAlignment: null,
     efsRegionConfig: {},
     efsCalcDone: false,
     efsShowScaleGrid: true,
