@@ -14,7 +14,16 @@
  * view-factor regions consumed by `buildEmitter` / `assessElevationBays`
  * (the elevation model from claude/efs-view-factor).
  */
-import { baysCoveredBySpan, bre135ElevationsFromWall } from './efsViewFactor'
+import {
+    baysCoveredBySpan,
+    bre135ElevationsFromWall,
+    outwardNormalAt,
+    pointAtDistanceAlong,
+    polylineLength,
+    segmentDirAt,
+    splitIntoElevations,
+    subtractEmitterRect,
+} from './efsViewFactor'
 
 export function calibrateTwoPointScale(a, b, metres) {
     if (!a || !b || !(metres > 0)) return null
@@ -126,55 +135,180 @@ export function linkBoundaryDistance(linkedFaceIndex, wallPoints, boundaryPoints
     return face ? face.boundaryDistance : null
 }
 
-function regionFromArea(elevation, area, ppm, width, height, columnSpacing) {
+function polygonCentroid(points) {
+    const same = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 1e-6
+    const verts = points.length > 2 && same(points[0], points[points.length - 1]) ? points.slice(0, -1) : points
+    const n = verts.length || 1
+    let x = 0
+    let y = 0
+    for (const p of verts) { x += p.x; y += p.y }
+    return { x: x / n, y: y / n }
+}
+
+// True when the plan polyline runs opposite the viewer's left-to-right as they
+// stand outside the facade. The elevation drawing's left edge is the viewer's left.
+export function facadeDrawnOppositeToViewer(facePoints, buildingPoints, boundaryPoints) {
+    if (!facePoints || facePoints.length < 2) return false
+    const length = polylineLength(facePoints)
+    if (!(length > 0)) return false
+    const mid = length / 2
+    const dir = segmentDirAt(facePoints, mid)
+    if (!dir) return false
+    const los = buildingPoints && buildingPoints.length >= 2 ? buildingPoints : facePoints
+    let outward = null
+    if (boundaryPoints && boundaryPoints.length >= 2) {
+        outward = outwardNormalAt(facePoints, mid, boundaryPoints, los)
+    }
+    if (!outward && buildingPoints && buildingPoints.length >= 3) {
+        const c = polygonCentroid(buildingPoints)
+        const p = pointAtDistanceAlong(facePoints, mid)
+        const away = { x: p.x - c.x, y: p.y - c.y }
+        const n1 = { x: -dir.y, y: dir.x }
+        const n2 = { x: dir.y, y: -dir.x }
+        const d1 = n1.x * away.x + n1.y * away.y
+        const d2 = n2.x * away.x + n2.y * away.y
+        outward = d1 >= d2 ? n1 : n2
+    }
+    if (!outward) return false
+    // Viewer's left-to-right is the outward normal rotated 90° counter-clockwise.
+    const ltr = { x: -outward.y, y: outward.x }
+    return dir.x * ltr.x + dir.y * ltr.y < 0
+}
+
+function endOptsFor(endSpacingByElev, index0) {
+    const cfg = endSpacingByElev?.[index0] || endSpacingByElev?.[String(index0)] || {}
+    return {
+        firstSpacing: cfg.firstEnabled && cfg.firstSpacing > 0 ? Number(cfg.firstSpacing) : undefined,
+        lastSpacing: cfg.lastEnabled && cfg.lastSpacing > 0 ? Number(cfg.lastSpacing) : undefined,
+    }
+}
+
+function stationsFor(columnsByElev, index0) {
+    const stations = columnsByElev?.[index0] ?? columnsByElev?.[String(index0)]
+    return Array.isArray(stations) ? stations : undefined
+}
+
+function regionFromArea(elevation, area, ppm, height, along, columnSpacing, stationOpts) {
     const clipped = intersectRect(area.box, elevation.box)
     if (!clipped) return null
     const facadeBottom = elevation.box.y + elevation.box.height
-    const base = (facadeBottom - (clipped.y + clipped.height)) / ppm
-    const top = (facadeBottom - clipped.y) / ppm
-    const start = (clipped.x - elevation.box.x) / ppm
-    const end = (clipped.x + clipped.width - elevation.box.x) / ppm
-    const bays = baysCoveredBySpan(width, columnSpacing, start, end)
+    const base = Math.max(0, Math.min(height, (facadeBottom - (clipped.y + clipped.height)) / ppm))
+    const top = Math.max(0, Math.min(height, (facadeBottom - clipped.y) / ppm))
+    let start = (clipped.x - elevation.box.x) / ppm
+    let end = (clipped.x + clipped.width - elevation.box.x) / ppm
+    const limit = along > 0 ? along : 0
+    if (elevation._flip && limit > 0) {
+        const mirroredStart = limit - end
+        const mirroredEnd = limit - start
+        start = mirroredStart
+        end = mirroredEnd
+    }
+    const lo = Math.max(0, Math.min(limit, Math.min(start, end)))
+    const hi = Math.max(0, Math.min(limit, Math.max(start, end)))
+    start = lo
+    end = hi
+    if (!(end > start) || !(top > base)) return null
+    const bays = baysCoveredBySpan(limit, columnSpacing, start, end, stationOpts)
     if (!bays.length) return null
     return {
         id: area.id,
         kind: area.kind === 'protected' ? 'protected' : 'unprotected',
         bays,
-        base: Math.max(0, Math.min(height, base)),
-        top: Math.max(0, Math.min(height, top)),
+        base,
+        top,
         start,
         end,
     }
+}
+
+// Facade rectangle minus protected rectangles. A horizontal protected band is
+// also how a compartment floor is drawn (BR 187 Case 1). Compartments are not
+// assessed independently yet; the band simply stops that strip radiating.
+function radiatingRectangles(width, height, regions) {
+    let pieces = [{ a: 0, b: width, vb: 0, vt: height }]
+    for (const region of regions || []) {
+        if (region.kind !== 'protected') continue
+        pieces = subtractEmitterRect(pieces, {
+            a: region.start,
+            b: region.end,
+            vb: region.base,
+            vt: region.top,
+        })
+    }
+    return pieces
 }
 
 export function elevationToCalcInputs(elevation, {
     boundaryDistance = null,
     hasSuppression = false,
     columnSpacing = 8,
+    wallPoints: planWall = [],
+    boundaryPoints: planBoundary = [],
+    columnsByElev = {},
+    endSpacingByElev = {},
 } = {}) {
     const totals = elevationAreaTotals(elevation)
     if (!totals) return null
     const ppm = elevation.scale.pxPerMetre
-    const width = totals.widthM
+    const drawingWidth = totals.widthM
     const height = totals.heightM
-    const bd = elevation.boundaryDistance != null && elevation.boundaryDistance !== ''
+    const faces = planWall.length >= 2 ? splitIntoElevations(planWall) : []
+    const face = elevation.linkedFaceIndex == null
+        ? null
+        : faces.find((item) => item.index === elevation.linkedFaceIndex) || null
+    const usesPlanGeometry = Boolean(face)
+    const faceLength = usesPlanGeometry ? polylineLength(face.points) : drawingWidth
+    const index0 = usesPlanGeometry ? face.index - 1 : null
+    const customStations = usesPlanGeometry ? stationsFor(columnsByElev, index0) : undefined
+    const { firstSpacing, lastSpacing } = usesPlanGeometry
+        ? endOptsFor(endSpacingByElev, index0)
+        : { firstSpacing: undefined, lastSpacing: undefined }
+    const stationOpts = { firstSpacing, lastSpacing, customStations }
+    const autoFlip = usesPlanGeometry && facadeDrawnOppositeToViewer(face.points, planWall, planBoundary)
+    const flip = elevation.flip == null ? autoFlip : elevation.flip === true
+    const regions = (elevation.areas || [])
+        .map((area) => regionFromArea(
+            { ...elevation, _flip: flip },
+            area,
+            ppm,
+            height,
+            faceLength,
+            columnSpacing,
+            stationOpts,
+        ))
+        .filter(Boolean)
+    const typed = elevation.boundaryDistance != null && elevation.boundaryDistance !== ''
         ? Number(elevation.boundaryDistance)
         : boundaryDistance
-    const boundary = Number.isFinite(bd) ? bd : null
-    const regions = (elevation.areas || [])
-        .map((area) => regionFromArea(elevation, area, ppm, width, height, columnSpacing))
-        .filter(Boolean)
-    const wallPoints = [{ x: 0, y: 0 }, { x: width, y: 0 }]
-    const boundaryPoints = boundary != null && boundary > 0
-        ? [{ x: 0, y: boundary }, { x: width, y: boundary }]
-        : []
+    const boundary = Number.isFinite(typed) ? typed : null
+    const wallPoints = usesPlanGeometry
+        ? face.points
+        : [{ x: 0, y: 0 }, { x: drawingWidth, y: 0 }]
+    const boundaryPoints = usesPlanGeometry
+        ? (planBoundary || [])
+        : (boundary != null && boundary > 0
+            ? [{ x: 0, y: boundary }, { x: drawingWidth, y: boundary }]
+            : [])
+    const rectangles = radiatingRectangles(faceLength, height, regions)
+    const brePayloads = rectangles.map((piece) => ({
+        boundary_distance: boundary,
+        width: piece.b - piece.a,
+        height: piece.vt - piece.vb,
+        has_suppression: Boolean(hasSuppression),
+        start: piece.a,
+        end: piece.b,
+        base: piece.vb,
+        top: piece.vt,
+    }))
     return {
         id: elevation.id,
         name: elevation.name,
         sheetId: elevation.sheetId,
         linkedFaceIndex: elevation.linkedFaceIndex ?? null,
-        width,
+        width: faceLength,
         height,
+        drawingWidthM: drawingWidth,
+        drawingHeightM: height,
         boundary_distance: boundary,
         has_suppression: Boolean(hasSuppression),
         unprotectedAreaM2: totals.unprotectedAreaM2,
@@ -184,14 +318,16 @@ export function elevationToCalcInputs(elevation, {
         unprotectedPercent: totals.facadeAreaM2 > 0
             ? (totals.unprotectedAreaM2 / totals.facadeAreaM2) * 100
             : 0,
-        brePayload: {
-            boundary_distance: boundary,
-            width,
-            height,
-            has_suppression: Boolean(hasSuppression),
-        },
+        brePayloads,
         wallPoints,
         boundaryPoints,
+        buildingPoints: usesPlanGeometry ? planWall : null,
+        customStations,
+        firstSpacing,
+        lastSpacing,
+        usesPlanGeometry,
+        flip,
+        flipAuto: autoFlip,
         regions,
     }
 }
@@ -201,6 +337,8 @@ export function mapElevationsToCalc(elevations, {
     boundaryPoints = [],
     hasSuppression = false,
     columnSpacing = 8,
+    columnsByElev = {},
+    endSpacingByElev = {},
 } = {}) {
     return (elevations || []).map((elevation) => {
         const linked = elevation.boundaryDistance != null && elevation.boundaryDistance !== ''
@@ -210,6 +348,10 @@ export function mapElevationsToCalc(elevations, {
             boundaryDistance: linked,
             hasSuppression,
             columnSpacing,
+            wallPoints,
+            boundaryPoints,
+            columnsByElev,
+            endSpacingByElev,
         })
     }).filter(Boolean)
 }
@@ -235,6 +377,7 @@ export function serialiseElevation(elevation) {
         scale: elevation.scale || null,
         linkedFaceIndex: elevation.linkedFaceIndex ?? null,
         boundaryDistance: elevation.boundaryDistance ?? null,
+        flip: elevation.flip === true ? true : elevation.flip === false ? false : null,
         areas: (elevation.areas || []).map((area) => ({
             id: area.id,
             kind: area.kind === 'protected' ? 'protected' : 'unprotected',

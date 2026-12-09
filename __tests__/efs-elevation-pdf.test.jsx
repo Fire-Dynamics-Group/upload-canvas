@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import {
     assignElevationFloorNumber,
     calibrateTwoPointScale,
@@ -10,7 +10,7 @@ import {
     linkBoundaryDistance,
     mapElevationsToCalc,
 } from '../utils/efsElevationPdf'
-import { assessElevationBays, celsiusToKelvin } from '../utils/efsViewFactor'
+import { assessElevationBays, buildEmitter, celsiusToKelvin, splitIntoElevations } from '../utils/efsViewFactor'
 import { buildEfsPayload, hydrateEfsState } from '../store/efsPersistence'
 import EfsWorkspaceTools from '../Components/EfsWorkspaceTools'
 import useStore from '../store/useStore'
@@ -147,17 +147,22 @@ describe('mapping an elevation sheet into EFS calc inputs', () => {
             columnSpacing: 8,
         })
 
-        expect(inputs.brePayload).toEqual({
-            boundary_distance: 5,
-            width: 30,
-            height: 20,
-            has_suppression: false,
-        })
+        // The protected strip is the left 10 m of the 30 m facade, full height.
+        // BRE 135 is posted as that unprotected remainder, not the whole facade.
+        expect(inputs.brePayloads).toHaveLength(1)
+        expect(inputs.brePayloads[0].boundary_distance).toBeCloseTo(5)
+        expect(inputs.brePayloads[0].width).toBeCloseTo(20)
+        expect(inputs.brePayloads[0].height).toBeCloseTo(20)
+        expect(inputs.brePayloads[0].has_suppression).toBe(false)
+        expect(inputs.brePayloads[0].start).toBeCloseTo(10)
+        expect(inputs.brePayloads[0].end).toBeCloseTo(30)
         expect(inputs.unprotectedAreaM2).toBeCloseTo(400)
         expect(inputs.protectedAreaM2).toBeCloseTo(200)
         expect(inputs.regions).toHaveLength(1)
         expect(inputs.regions[0].kind).toBe('protected')
         expect(inputs.regions[0].bays).toEqual([1, 2])
+        expect(inputs.regions[0].start).toBeCloseTo(0)
+        expect(inputs.regions[0].end).toBeCloseTo(10)
         expect(inputs.regions[0].base).toBeCloseTo(0)
         expect(inputs.regions[0].top).toBeCloseTo(20)
 
@@ -170,9 +175,19 @@ describe('mapping an elevation sheet into EFS calc inputs', () => {
             regions: inputs.regions,
         })
         expect(assessment.width).toBeCloseTo(30)
+        // Bay 1 (0–8 m) is fully inside the protected strip. Bay 2 (8–16 m) is
+        // only protected from 8–10 m; the rest of the bay still radiates.
         expect(assessment.rows[0].status).toBe('protected')
-        expect(assessment.rows[1].status).toBe('protected')
+        expect(assessment.rows[1].status).toBe('partially-protected')
         expect(assessment.rows[2].status).toBe('normal')
+        const { pieces } = buildEmitter({
+            width: 30,
+            spacing: 8,
+            height: 20,
+            regions: inputs.regions,
+        })
+        expect(pieces.some((p) => p.a < 12 && p.b > 12 && p.vt > p.vb)).toBe(true)
+        expect(pieces.some((p) => p.a < 5 && p.b > 5)).toBe(false)
         expect(assessment.governingRequiredBoundaryDistance).toBeGreaterThan(0)
     })
 
@@ -189,8 +204,145 @@ describe('mapping an elevation sheet into EFS calc inputs', () => {
         })
         expect(rows).toHaveLength(1)
         expect(rows[0].name).toBe('North')
-        expect(rows[0].brePayload.has_suppression).toBe(true)
-        expect(rows[0].brePayload.boundary_distance).toBeCloseTo(5)
+        expect(rows[0].brePayloads[0].has_suppression).toBe(true)
+        expect(rows[0].brePayloads[0].boundary_distance).toBeCloseTo(5)
+    })
+})
+
+describe('linked plan geometry, exact spans, and orientation', () => {
+    const ppm = calibrateTwoPointScale({ x: 0, y: 0 }, { x: 100, y: 0 }, 10)
+    const ccw = [
+        { x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 20 }, { x: 0, y: 20 }, { x: 0, y: 0 },
+    ]
+    const cw = [
+        { x: 0, y: 0 }, { x: 0, y: 20 }, { x: 40, y: 20 }, { x: 40, y: 0 }, { x: 0, y: 0 },
+    ]
+    // East side slants out, so a linked east face does not have one constant distance.
+    const boundary = [
+        { x: -6, y: -4 }, { x: 46, y: -4 }, { x: 54, y: 24 }, { x: -6, y: 24 }, { x: -6, y: -4 },
+    ]
+
+    function drawn(box, areas, extra) {
+        return elevation({
+            box,
+            scale: ppm,
+            areas,
+            boundaryDistance: null,
+            ...extra,
+        })
+    }
+
+    it('keeps a straight synthetic wall only when the facade is not linked', () => {
+        const inputs = elevationToCalcInputs(drawn(
+            { x: 0, y: 0, width: 300, height: 200 },
+            [],
+            { boundaryDistance: 6 },
+        ), { columnSpacing: 8 })
+        expect(inputs.usesPlanGeometry).toBe(false)
+        expect(inputs.wallPoints).toEqual([{ x: 0, y: 0 }, { x: 30, y: 0 }])
+        expect(inputs.boundaryPoints).toEqual([{ x: 0, y: 6 }, { x: 30, y: 6 }])
+        expect(inputs.buildingPoints).toBeNull()
+    })
+
+    it('uses the linked face polyline, the real boundary, the building outline, and that face\'s column stations', () => {
+        // East face of the clockwise-opposite (CCW) block is index 2, 20 m long.
+        const face = splitIntoElevations(ccw)[1]
+        expect(face.index).toBe(2)
+        const inputs = elevationToCalcInputs(drawn(
+            { x: 0, y: 0, width: 200, height: 180 },
+            [{ id: 'p', kind: 'protected', box: { x: 0, y: 0, width: 40, height: 180 } }],
+            { linkedFaceIndex: 2 },
+        ), {
+            wallPoints: ccw,
+            boundaryPoints: boundary,
+            columnSpacing: 8,
+            columnsByElev: { 1: [6] },
+            endSpacingByElev: { 1: { firstEnabled: true, firstSpacing: 3, lastEnabled: false } },
+        })
+        expect(inputs.usesPlanGeometry).toBe(true)
+        expect(inputs.wallPoints).toEqual(face.points)
+        expect(inputs.boundaryPoints).toEqual(boundary)
+        expect(inputs.buildingPoints).toEqual(ccw)
+        expect(inputs.customStations).toEqual([6])
+        expect(inputs.firstSpacing).toBe(3)
+        expect(inputs.regions[0].start).toBeCloseTo(0)
+        expect(inputs.regions[0].end).toBeCloseTo(4)
+        const assessment = assessElevationBays({
+            wallPoints: inputs.wallPoints,
+            boundaryPoints: inputs.boundaryPoints,
+            buildingPoints: inputs.buildingPoints,
+            height: inputs.height,
+            T: celsiusToKelvin(1040),
+            spacing: 8,
+            regions: inputs.regions,
+            customStations: inputs.customStations,
+            firstSpacing: inputs.firstSpacing,
+        })
+        // Stations [0, 6, 20], not the default 8 m grid (which would be three bays).
+        expect(assessment.nBays).toBe(2)
+        expect(assessment.rows[0].actualBoundaryDistance).not.toBeCloseTo(
+            assessment.rows[assessment.rows.length - 1].actualBoundaryDistance,
+            0,
+        )
+    })
+
+    it('mirrors a protected area when the linked polyline runs opposite the outside view', () => {
+        const south = splitIntoElevations(cw).find((face) => face.points[0].y === 0 && face.points[1].y === 0)
+        expect(south.points[0].x).toBeCloseTo(40)
+        const inputs = elevationToCalcInputs(drawn(
+            { x: 0, y: 0, width: 400, height: 180 },
+            [{ id: 'p', kind: 'protected', box: { x: 0, y: 0, width: 50, height: 180 } }],
+            { linkedFaceIndex: south.index },
+        ), {
+            wallPoints: cw,
+            boundaryPoints: boundary,
+            columnSpacing: 8,
+        })
+        expect(inputs.flip).toBe(true)
+        // Left 5 m of the drawing is the viewer's left, the west end of this reversed face.
+        expect(inputs.regions[0].start).toBeCloseTo(35)
+        expect(inputs.regions[0].end).toBeCloseTo(40)
+    })
+
+    it('lets the per-facade flip toggle override the detected direction', () => {
+        const south = splitIntoElevations(cw).find((face) => face.points[0].y === 0 && face.points[1].y === 0)
+        const held = elevationToCalcInputs(drawn(
+            { x: 0, y: 0, width: 400, height: 180 },
+            [{ id: 'p', kind: 'protected', box: { x: 0, y: 0, width: 50, height: 180 } }],
+            { linkedFaceIndex: south.index, flip: false },
+        ), { wallPoints: cw, boundaryPoints: boundary, columnSpacing: 8 })
+        expect(held.flip).toBe(false)
+        expect(held.regions[0].start).toBeCloseTo(0)
+        expect(held.regions[0].end).toBeCloseTo(5)
+
+        const forced = elevationToCalcInputs(drawn(
+            { x: 0, y: 0, width: 400, height: 180 },
+            [{ id: 'p', kind: 'protected', box: { x: 0, y: 0, width: 50, height: 180 } }],
+            { linkedFaceIndex: 1, flip: true },
+        ), { wallPoints: ccw, boundaryPoints: boundary, columnSpacing: 8 })
+        expect(forced.flip).toBe(true)
+        expect(forced.regions[0].start).toBeCloseTo(35)
+        expect(forced.regions[0].end).toBeCloseTo(40)
+    })
+})
+
+describe('protected-bay sideways spill stays visible without changing the pass', () => {
+    it('keeps a fully protected bay as a pass and still reports the spill from its neighbours', () => {
+        const wall = [{ x: 0, y: 0 }, { x: 24, y: 0 }]
+        const boundary = [{ x: 0, y: -2 }, { x: 24, y: -2 }]
+        const result = assessElevationBays({
+            wallPoints: wall,
+            boundaryPoints: boundary,
+            height: 18,
+            T: celsiusToKelvin(1040),
+            spacing: 8,
+            protectedBays: [1],
+        })
+        const bay = result.rows.find((row) => row.bay === 1)
+        expect(bay.pass).toBe(true)
+        expect(bay.protected).toBe(true)
+        expect(bay.sidewaysSpill).toBeGreaterThan(bay.actualBoundaryDistance)
+        expect(bay.sidewaysSpill).toBeCloseTo(bay.requiredBoundaryDistance)
     })
 })
 
@@ -210,7 +362,7 @@ describe('elevation PDF persistence follows the GA floor pattern', () => {
                 floorNumber: 2,
                 pdfData: { coloured: { data: [1, 2, 3] } },
             }],
-            efsElevations: [elevation({ scale, linkedFaceIndex: 1 })],
+            efsElevations: [elevation({ scale, linkedFaceIndex: 1, flip: true })],
         })
         expect(payload.floors.map((f) => f.floor_number)).toEqual([0, 2])
         expect(payload.floors[1]).toMatchObject({
@@ -241,6 +393,7 @@ describe('elevation PDF persistence follows the GA floor pattern', () => {
             floorId: 'floor-elev',
         })
         expect(hydrated.efsElevations[0].linkedFaceIndex).toBe(1)
+        expect(hydrated.efsElevations[0].flip).toBe(true)
         expect(hydrated.efsElevations[0].box).toEqual(northBox)
     })
 })
@@ -286,6 +439,10 @@ describe('elevation PDF panel', () => {
         expect(screen.getByTestId('elevation-calc-North').textContent).toMatch(/boundary 5\.0 m/)
         expect(screen.getByTestId('elevation-calc-East').textContent).toMatch(/Protected 0\.0 m²/)
         expect(screen.getByTestId('elevation-calc-North').textContent).toMatch(/required boundary/)
+        const flip = screen.getByRole('checkbox', { name: 'Flip North' })
+        const wasChecked = flip.checked
+        fireEvent.click(flip)
+        expect(useStore.getState().efsElevations.find((item) => item.name === 'North').flip).toBe(!wasChecked)
     })
 })
 

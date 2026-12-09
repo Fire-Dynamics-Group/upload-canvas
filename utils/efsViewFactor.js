@@ -548,8 +548,6 @@ function normaliseBand(region, height) {
     return { base, top }
 }
 
-const bandsOverlap = (a, b) => a.base < b.top - 1e-9 && b.base < a.top - 1e-9
-
 // Subtract a set of bands from a set of emitting vertical intervals (interval
 // difference). Used to remove protected bands from the full-height face.
 function subtractBands(intervals, bands) {
@@ -587,23 +585,75 @@ export function projectSpanOntoWall(wallPoints, regionPoints) {
     return { start: Math.min(...ls), end: Math.max(...ls) }
 }
 
+// Remove one axis-aligned rectangle from a list of emitter pieces. Each piece
+// is { a, b, vb, vt }. A piece that straddles the hole is split, so a protected
+// area keeps the drawn horizontal span instead of the whole column bay.
+export function subtractEmitterRect(pieces, rect) {
+    if (!rect || !(rect.b > rect.a) || !(rect.vt > rect.vb)) return pieces || []
+    const next = []
+    for (const p of pieces || []) {
+        const hOverlap = p.a < rect.b - 1e-9 && rect.a < p.b - 1e-9
+        const vOverlap = p.vb < rect.vt - 1e-9 && rect.vb < p.vt - 1e-9
+        if (!hOverlap || !vOverlap) { next.push(p); continue }
+        const lo = Math.max(p.a, rect.a)
+        const hi = Math.min(p.b, rect.b)
+        if (lo > p.a + 1e-9) next.push({ a: p.a, b: lo, vb: p.vb, vt: p.vt })
+        if (hi < p.b - 1e-9) next.push({ a: hi, b: p.b, vb: p.vb, vt: p.vt })
+        if (rect.vb > p.vb + 1e-9) next.push({ a: lo, b: hi, vb: p.vb, vt: Math.min(p.vt, rect.vb) })
+        if (rect.vt < p.vt - 1e-9) next.push({ a: lo, b: hi, vb: Math.max(p.vb, rect.vt), vt: p.vt })
+    }
+    return next.filter((p) => p.b > p.a + 1e-9 && p.vt > p.vb + 1e-9)
+}
+
+function hasExactSpan(region) {
+    return Number.isFinite(region?.start) && Number.isFinite(region?.end) && Math.abs(region.end - region.start) > 1e-9
+}
+
+function bandRect(band, bayA, bayB) {
+    const a = band.a == null ? bayA : Math.max(bayA, band.a)
+    const b = band.b == null ? bayB : Math.min(bayB, band.b)
+    return { a, b, vb: band.base, vt: band.top }
+}
+
+function rectsOverlap(a, b) {
+    return a.a < b.b - 1e-9 && b.a < a.b - 1e-9 && a.vb < b.vt - 1e-9 && b.vb < a.vt - 1e-9
+}
+
 // Build the emitter (list of { a, b, vb, vt } pieces) for the elevation given the
 // full-height protected bays (#8) and the banded regions (#11). Also returns
 // per-bay status for labelling, the conflict bays (protected/unprotected bands
-// overlapping vertically -> apply neither there), and the bays locked out of
+// overlapping -> apply neither there), and the bays locked out of
 // auto-suggest (those carrying an unprotected band).
+//
+// A region with only `bays` still covers those whole column bays. A region that
+// also carries `start`/`end` (metres along the wall) is cut to that exact
+// span: the piece format already accepts any horizontal interval, which is how
+// Fig A6 splits a complex opening into rectangles.
 export function buildEmitter({ width, spacing, height, protectedBays = [], regions = [], firstSpacing, lastSpacing, customStations }) {
     const xs = resolveColumnPositions(width, spacing, { firstSpacing, lastSpacing, customStations })
     const nBays = xs.length - 1
     const protectedSet = new Set(protectedBays)
+    const stationOpts = { firstSpacing, lastSpacing, customStations }
 
     const protByBay = {}
     const unprotByBay = {}
     for (const r of regions) {
         const band = normaliseBand(r, height)
-        for (const bay of (r.bays || [])) {
+        let bays = r.bays || []
+        let span = null
+        if (hasExactSpan(r)) {
+            const lo = Math.max(0, Math.min(width, Math.min(r.start, r.end)))
+            const hi = Math.max(0, Math.min(width, Math.max(r.start, r.end)))
+            if (hi > lo) {
+                span = { a: lo, b: hi }
+                bays = baysCoveredBySpan(width, spacing, lo, hi, stationOpts)
+            }
+        }
+        for (const bay of bays) {
             const target = r.kind === 'protected' ? protByBay : unprotByBay
-            ;(target[bay] = target[bay] || []).push(band)
+            const entry = { base: band.base, top: band.top }
+            if (span) { entry.a = span.a; entry.b = span.b; entry.exact = true }
+            ;(target[bay] = target[bay] || []).push(entry)
         }
     }
 
@@ -617,7 +667,8 @@ export function buildEmitter({ width, spacing, height, protectedBays = [], regio
         const b = xs[i]
         const protBands = protByBay[i] || []
         const unprotBands = unprotByBay[i] || []
-        const conflict = protBands.some((p) => unprotBands.some((u) => bandsOverlap(p, u)))
+        const exactOnBay = protBands.some((band) => band.exact) || unprotBands.some((band) => band.exact)
+        const conflict = protBands.some((p) => unprotBands.some((u) => rectsOverlap(bandRect(p, a, b), bandRect(u, a, b))))
 
         if (conflict) {
             conflictBays.push(i)
@@ -629,20 +680,58 @@ export function buildEmitter({ width, spacing, height, protectedBays = [], regio
 
         if (unprotBands.length) lockedBays.push(i)
 
-        let emitting = protectedSet.has(i) ? [] : [{ base: 0, top: height }]
-        emitting = subtractBands(emitting, protBands)
+        if (!exactOnBay) {
+            let emitting = protectedSet.has(i) ? [] : [{ base: 0, top: height }]
+            emitting = subtractBands(emitting, protBands)
 
-        for (const iv of emitting) pieces.push({ a, b, vb: iv.base, vt: iv.top })
+            for (const iv of emitting) pieces.push({ a, b, vb: iv.base, vt: iv.top })
+
+            let status = 'normal'
+            if (emitting.length === 0) status = 'protected'
+            else if (protBands.length && unprotBands.length) status = 'mixed'
+            else if (protBands.length) status = 'partially-protected'
+            else if (unprotBands.length) status = 'unprotected'
+            bayStatus.push({ bay: i, status, emitting, protBands, unprotBands })
+            continue
+        }
+
+        let bayPieces = protectedSet.has(i) ? [] : [{ a, b, vb: 0, vt: height }]
+        for (const band of protBands) bayPieces = subtractEmitterRect(bayPieces, bandRect(band, a, b))
+        pieces.push(...bayPieces)
 
         let status = 'normal'
-        if (emitting.length === 0) status = 'protected'
+        if (bayPieces.length === 0) status = 'protected'
         else if (protBands.length && unprotBands.length) status = 'mixed'
         else if (protBands.length) status = 'partially-protected'
         else if (unprotBands.length) status = 'unprotected'
-        bayStatus.push({ bay: i, status, emitting, protBands, unprotBands })
+        bayStatus.push({
+            bay: i,
+            status,
+            emitting: bayPieces.map((p) => ({ base: p.vb, top: p.vt, start: p.a, end: p.b })),
+            protBands,
+            unprotBands,
+        })
     }
 
     return { pieces, bayStatus, conflictBays, lockedBays, nBays, xs }
+}
+
+// Receiver heights to try. Always includes mid-facade (today's full-height
+// answer), the facade edges, each emitting band's edges and centre, and a
+// uniform grid. BR 187 Case 2 uses the centre of a single unprotected band.
+function receiverHeightCandidates(pieces, height) {
+    const raw = [0, height / 2, height]
+    const steps = 24
+    for (let i = 0; i <= steps; i++) raw.push((height * i) / steps)
+    for (const p of pieces || []) raw.push(p.vb, p.vt, (p.vb + p.vt) / 2)
+    const uniq = []
+    for (const m of raw) {
+        if (!Number.isFinite(m)) continue
+        const c = Math.min(height, Math.max(0, m))
+        if (!uniq.some((u) => Math.abs(u - c) < 1e-6)) uniq.push(c)
+    }
+    uniq.sort((a, b) => a - b)
+    return uniq
 }
 
 // Per-bay assessment with protected bays removed from the emitter. The unit is the
@@ -665,7 +754,6 @@ export function assessElevationBays({
     // can't measure through the rest of the building); defaults to the face.
     const los = buildingPoints && buildingPoints.length >= 2 ? buildingPoints : wallPoints
     const width = polylineLength(wallPoints)
-    const hh = height / 2
     const hasBoundary = Boolean(boundaryPoints && boundaryPoints.length >= 2)
 
     // Banded emitter: whole face minus protected bands (+ full-height protected
@@ -682,7 +770,22 @@ export function assessElevationBays({
     const actualAt = (xR) => (hasBoundary
         ? boundaryDistanceOutward(wallPoints, xR, boundaryPoints, los).distance
         : null)
-    const requiredAt = (xR) => solveSForTargetPieces(xR, pieces, hh, T, targetIs) / 2
+    // BR 187 Case 2 reads the intensity at the centre of an unprotected band,
+    // not at mid-facade. Sweep the receiver height, including every band edge
+    // and band centre plus a grid, and keep the largest required distance.
+    // A full-height facade still peaks at mid-height, so that result is unchanged.
+    const receiverMs = receiverHeightCandidates(pieces, height)
+    const solvedAt = (xR) => {
+        const mid = solveSForTargetPieces(xR, pieces, height / 2, T, targetIs) / 2
+        let best = { required: mid, m: height / 2 }
+        for (const m of receiverMs) {
+            if (Math.abs(m - height / 2) < 1e-9) continue
+            const required = solveSForTargetPieces(xR, pieces, m, T, targetIs) / 2
+            if (required > best.required + 1e-3) best = { required, m }
+        }
+        return best
+    }
+    const requiredAt = (xR) => solvedAt(xR).required
 
     const rows = []
     for (let i = 1; i <= nBays; i++) {
@@ -698,10 +801,11 @@ export function assessElevationBays({
         let worst = null
         const consider = (xR) => {
             if (xR < x0 || xR > x1) return
-            const required = requiredAt(xR)
+            const solved = solvedAt(xR)
+            const required = solved.required
             const actual = actualAt(xR)
             const margin = actual == null ? (hasBoundary ? Infinity : required) : required - actual
-            if (!worst || margin > worst.margin) worst = { xR, required, actual, margin }
+            if (!worst || margin > worst.margin) worst = { xR, required, actual, margin, m: solved.m }
         }
         consider(x0)
         consider(x1)
@@ -712,8 +816,9 @@ export function assessElevationBays({
 
         const required = worst.required
         const actual = worst.actual
+        const receiverHeight = worst.m
         const S = required * 2
-        const vf = totalViewFactorPieces(worst.xR, pieces, S, hh)
+        const vf = totalViewFactorPieces(worst.xR, pieces, S, receiverHeight)
         const incident = emissivePower(T) * vf
         const out = hasBoundary ? boundaryDistanceOutward(wallPoints, worst.xR, boundaryPoints, los) : null
         rows.push({
@@ -723,13 +828,18 @@ export function assessElevationBays({
             xWorst: worst.xR,
             leftW: worst.xR,
             rightW: width - worst.xR,
-            bottomH: hh,
-            topH: hh,
+            receiverHeight,
+            bottomH: receiverHeight,
+            topH: height - receiverHeight,
             viewFactorTotal: vf,
             incident,
             S,
             requiredBoundaryDistance: required,
             actualBoundaryDistance: actual,
+            // Sideways spill is the required distance from the remaining emitter
+            // even when this bay is fully protected. The pass stays true; Ian is
+            // still deciding whether spill should be allowed to fail the bay.
+            sidewaysSpill: isProtected ? required : null,
             point: pointAtDistanceAlong(wallPoints, worst.xR),
             to: out ? out.point : null,
             protected: isProtected,
@@ -740,10 +850,11 @@ export function assessElevationBays({
     }
 
     const columnRows = xs.map((x, index) => {
-        const required = requiredAt(x)
+        const solved = solvedAt(x)
+        const required = solved.required
         const actual = actualAt(x)
         const S = required * 2
-        const vf = totalViewFactorPieces(x, pieces, S, hh)
+        const vf = totalViewFactorPieces(x, pieces, S, solved.m)
         return {
             column: index + 1,
             station: x,

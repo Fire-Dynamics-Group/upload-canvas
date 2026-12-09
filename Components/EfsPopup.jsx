@@ -90,8 +90,10 @@ const EfsPopup = ({ onClose, docked = false }) => {
             boundaryPoints: b?.finalPoints || [],
             hasSuppression: false,
             columnSpacing: Number(columnSpacing) || 8,
+            columnsByElev,
+            endSpacingByElev,
         })
-    }, [drawnElevations, convertedPoints, columnSpacing])
+    }, [drawnElevations, convertedPoints, columnSpacing, columnsByElev, endSpacingByElev])
     const usingPdfElevations = pdfElevationInputs.length > 0
     const derivedElevations = useMemo(() => {
         if (usingPdfElevations) {
@@ -106,6 +108,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
                 boundaryDistance: row.boundary_distance,
                 unprotectedAreaM2: row.unprotectedAreaM2,
                 protectedAreaM2: row.protectedAreaM2,
+                brePayloads: row.brePayloads,
             }))
         }
         const w = (convertedPoints || []).find((el) => el.comments === 'efsWall')
@@ -349,14 +352,27 @@ const EfsPopup = ({ onClose, docked = false }) => {
     }
 
     const buildBrePayload = () => {
-        const payload = derivedElevations.map((e, i) => {
+        const payload = derivedElevations.flatMap((e, i) => {
             const raw = (bdInputs[i] ?? '').trim()
-            return {
-                boundary_distance: raw === '' ? NaN : Number(raw),
+            const boundary_distance = raw === '' ? NaN : Number(raw)
+            if (e.fromPdf && Array.isArray(e.brePayloads) && e.brePayloads.length) {
+                return e.brePayloads.map((piece) => ({
+                    boundary_distance,
+                    width: piece.width,
+                    height: piece.height,
+                    has_suppression: breSuppression,
+                    start: piece.start,
+                    end: piece.end,
+                    base: piece.base,
+                    top: piece.top,
+                }))
+            }
+            return [{
+                boundary_distance,
                 width: e.width,
                 height: e.fromPdf ? e.height : Number(breHeight),
                 has_suppression: breSuppression,
-            }
+            }]
         })
         const bad =
             payload.length === 0 ||
@@ -720,6 +736,16 @@ const EfsPopup = ({ onClose, docked = false }) => {
                                     : 'Some bays cannot be fully assessed. Extend or adjust the boundary to assess them.'}
                             </p>
                         )}
+                        {result.rows.some((r) => r.protected && r.sidewaysSpill > 0) && (
+                            <p className="text-sm mt-1 text-gray-700">
+                                Fully protected bays stay marked pass. Sideways spill from the remaining facade is still calculated:
+                                {' '}
+                                {result.rows.filter((r) => r.protected && r.sidewaysSpill > 0).map((r) => (
+                                    `bay ${r.bay} ${r.sidewaysSpill.toFixed(2)} m`
+                                )).join(', ')}
+                                .
+                            </p>
+                        )}
                         <div className="overflow-x-auto mt-3">
                             <table className="text-xs border-collapse whitespace-nowrap">
                                 <thead>
@@ -858,6 +884,9 @@ const EfsPopup = ({ onClose, docked = false }) => {
                             Boundary distance defaults to the closest approach of each elevation to
                             the drawn boundary line — edit to override. Where the building is
                             sprinklered the boundary distance is doubled before the BRE 135 lookup.
+                            {usingPdfElevations && (
+                                ' Elevation PDFs send one row per unprotected rectangle. The /efs/calculate service only reads boundary distance, width, height and suppression; it ignores where on the facade that rectangle sits.'
+                            )}
                         </p>
 
                         {breError && <p className="text-red-600 text-sm mb-2">{breError}</p>}
