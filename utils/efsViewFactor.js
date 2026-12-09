@@ -773,13 +773,25 @@ export function assessElevationBays({
     // BR 187 Case 2 reads the intensity at the centre of an unprotected band,
     // not at mid-facade. Sweep the receiver height, including every band edge
     // and band centre plus a grid, and keep the largest required distance.
-    // A full-height facade still peaks at mid-height, so that result is unchanged.
-    const receiverMs = receiverHeightCandidates(pieces, height)
+    // A full-height emitter peaks at mid-height by symmetry, so that sweep is
+    // the single mid-height solve. For a partial-height emitter, a height can
+    // demand more separation only when it is already over the criterion at the
+    // mid-height distance (or at twice that distance, where an off-axis peak
+    // would still show). Those heights are solved in full; the rest are not.
+    const spansFullHeight = pieces.every((p) => p.vb <= 1e-6 && p.vt >= height - 1e-6)
+    const receiverMs = spansFullHeight ? [] : receiverHeightCandidates(pieces, height)
     const solvedAt = (xR) => {
         const mid = solveSForTargetPieces(xR, pieces, height / 2, T, targetIs) / 2
         let best = { required: mid, m: height / 2 }
+        if (spansFullHeight) return best
+        const power = emissivePower(T)
+        const probes = [mid * 2, mid * 4]
         for (const m of receiverMs) {
             if (Math.abs(m - height / 2) < 1e-9) continue
+            const overCriterion = probes.some((S) => (
+                S > 0 && power * totalViewFactorPieces(xR, pieces, S, m) > targetIs + 1e-4
+            ))
+            if (!overCriterion) continue
             const required = solveSForTargetPieces(xR, pieces, m, T, targetIs) / 2
             if (required > best.required + 1e-3) best = { required, m }
         }
