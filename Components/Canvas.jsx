@@ -1282,8 +1282,9 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
 
         // all historical elements
         // later have different logic for different line types
-        const isGaView = currentMode === 'efs' && efsActivePlan === 'ga' && Boolean(efsGaPlan?.pdfData)
-        const renderElements = isGaView
+        const isElevationView = currentMode === 'efs' && efsActivePlan === 'elevation'
+        const isGaView = !isElevationView && currentMode === 'efs' && efsActivePlan === 'ga' && Boolean(efsGaPlan?.pdfData)
+        const renderElements = isElevationView ? [] : isGaView
             ? (efsGaAlignment ? projectElementsToGa(elements.filter((el) => el.comments === 'efsWall'), efsGaAlignment) : [])
             : elements
 
@@ -1597,8 +1598,9 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
 
         // External Fire Spread mode: mark each column gridline on the wall, and
         // (if a boundary is drawn) draw an arrow from each column outward to the
-        // boundary, labelled with the distance in metres.
-        if (currentMode === 'efs') {
+        // boundary, labelled with the distance in metres. Elevation sheets draw
+        // their own facades, so the site-plan overlay stays off that view.
+        if (currentMode === 'efs' && !isElevationView) {
             if (isGaView && !efsGaAlignment) {
                 if (efsGaDraftWall?.points?.length >= 2) {
                     context.save()
@@ -2791,7 +2793,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     {showPopup && (
         <ScalePopup handleScaleInput={handleScaleInput} />
       )}   
-    <Gridlines zoom={zoom} pixelsPerMesh={pixelsPerMesh} dimensions={dimensions} hasScale={hasScale}/>
+    {currentMode === 'efs' && efsActivePlan === 'elevation' ? null : <Gridlines zoom={zoom} pixelsPerMesh={pixelsPerMesh} dimensions={dimensions} hasScale={hasScale}/>}
     {/* fdrobot should be on top of everything else */}
     {/* {menuOverlay} */}
     {tool == 'scale' ? <FDRobot hintText={'Set scale: Draw two points where the distance between is known. Hold ctrl to activate ortho mode.'}/> : <>

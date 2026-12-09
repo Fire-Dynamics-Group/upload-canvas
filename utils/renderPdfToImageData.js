@@ -5,7 +5,7 @@
 export async function renderPdfToImageData(pdfSource, scale = 1.5) {
     const pdfjs = await import('pdfjs-dist/build/pdf')
     if (pdfjs.GlobalWorkerOptions && !pdfjs.GlobalWorkerOptions.workerSrc) {
-        pdfjs.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.js`
+        pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.js'
     }
     const source = typeof pdfSource === 'string' ? pdfSource : { data: pdfSource }
     const pdf = await pdfjs.getDocument(source).promise

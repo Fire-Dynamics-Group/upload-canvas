@@ -1,6 +1,7 @@
 import Image from 'next/image';
 import { flushSync } from 'react-dom'
 import Canvas from '../Components/Canvas'
+import EfsElevationOverlay from '../Components/EfsElevationOverlay'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import FDRobot from '../Components/FDRobot'
 import useStore from '../store/useStore'
@@ -183,6 +184,9 @@ export default function Home() {
   const toggleIsPdfGreyscale = useStore((state) => state.toggleIsPdfGreyscale)
   const efsActivePlan = useStore((state) => state.efsActivePlan)
   const efsGaPlan = useStore((state) => state.efsGaPlan)
+  const efsElevationSheets = useStore((state) => state.efsElevationSheets)
+  const efsActiveElevationSheetId = useStore((state) => state.efsActiveElevationSheetId)
+  const efsElevationPdfById = useStore((state) => state.efsElevationPdfById)
   const resetProject = useStore((state) => state.resetProject)
 
   // Project persistence state
@@ -369,22 +373,27 @@ export default function Home() {
     window.scrollTo({ left, top, behavior: 'smooth' })
   }, [highlightedDoorId, highlightedExtractId, highlightedInletId, highlightedLandingId, elements])
 
-  const showingGaPlan = currentMode === 'efs' && efsActivePlan === 'ga' && Boolean(efsGaPlan?.pdfData)
-  const activeDimensions = showingGaPlan
+  const activeElevationSheet = (efsElevationSheets || []).find((sheet) => sheet.id === efsActiveElevationSheetId)
+  const activeElevationPdf = activeElevationSheet ? efsElevationPdfById?.[activeElevationSheet.id] : null
+  const showingElevation = currentMode === 'efs' && efsActivePlan === 'elevation' && Boolean(activeElevationPdf?.pdfData)
+  const showingGaPlan = !showingElevation && currentMode === 'efs' && efsActivePlan === 'ga' && Boolean(efsGaPlan?.pdfData)
+  const activeDimensions = showingElevation
+    ? { width: activeElevationPdf.width, height: activeElevationPdf.height }
+    : showingGaPlan
     ? { width: efsGaPlan.width, height: efsGaPlan.height }
     : canvasDimensions
 
   useEffect(() => {
     const canvas = pdfCanvasRefLocal.current
     if (!canvas) return
-    const activePdf = showingGaPlan ? efsGaPlan?.pdfData : pdfData
+    const activePdf = showingElevation ? activeElevationPdf?.pdfData : showingGaPlan ? efsGaPlan?.pdfData : pdfData
     const img = activePdf ? (isPdfGreyscale ? activePdf.greyscaled : activePdf.coloured) : null
     if (!img) return
     if (canvas.width !== img.width) canvas.width = img.width
     if (canvas.height !== img.height) canvas.height = img.height
     const ctx = canvas.getContext('2d')
     if (ctx) ctx.putImageData(img, 0, 0)
-  }, [showingGaPlan, efsGaPlan, pdfData, isPdfGreyscale])
+  }, [showingElevation, activeElevationPdf, showingGaPlan, efsGaPlan, pdfData, isPdfGreyscale])
 
   console.log("elements log: ", elements)
 
@@ -704,6 +713,22 @@ export default function Home() {
             console.warn('Failed to load GA PDF from S3:', gaErr)
           }
         }
+        const elevSheets = useStore.getState().efsElevationSheets || []
+        for (const sheet of elevSheets) {
+          const elevFloor = (project.floors || []).find((f) => f.floor_number === sheet.floorNumber)
+          if (!elevFloor?.pdf_s3_key) continue
+          try {
+            const { url: elevUrl } = await getFloorPdfUrl(projectId, elevFloor.id)
+            const rendered = await renderPdfToImageData(elevUrl)
+            useStore.getState().setEfsElevationPdf(sheet.id, {
+              pdfData: rendered.pdfData,
+              width: rendered.width,
+              height: rendered.height,
+            })
+          } catch (elevErr) {
+            console.warn('Failed to load elevation PDF from S3:', elevErr)
+          }
+        }
       }
     } catch (err) {
       console.error('Failed to load project:', err)
@@ -805,6 +830,7 @@ export default function Home() {
             dimensions={activeDimensions}
             isDevMode={dev_mode}
             />
+          {showingElevation && <EfsElevationOverlay zoom={canvasZoom} />}
         </>
         ) :
             <>

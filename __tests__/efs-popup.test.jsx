@@ -28,6 +28,8 @@ describe('EfsPopup — whole-elevation required boundary distance', () => {
             efsProtectedByElev: {},
             efsEndSpacingByElev: {},
             efsRegionConfig: {},
+            efsElevations: [],
+            efsElevationSheets: [],
             efsActiveElevation: 0,
         })
     })
@@ -141,6 +143,8 @@ describe('EfsPopup — BRE 135 enclosing-rectangle tab', () => {
             efsCalcDone: false,
             efsHeight: 18,
             efsFireTempC: 1040,
+            efsElevations: [],
+            efsElevationSheets: [],
         })
     })
 

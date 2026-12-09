@@ -11,6 +11,7 @@ import {
     pointToPolylineDistance,
     bre135ElevationsFromWall,
 } from '../utils/efsViewFactor'
+import { mapElevationsToCalc } from '../utils/efsElevationPdf'
 import { calculateEfs, downloadEfsReport } from './ApiCalls'
 
 // EFS (External Fire Spread) inputs + result popup. Two methods live behind
@@ -80,12 +81,38 @@ const EfsPopup = ({ onClose, docked = false }) => {
     // (splitIntoElevations); each carries its width and a boundary distance
     // seeded from the closest approach to the drawn boundary (editable). Height,
     // suppression and building type are global to the BRE 135 run.
+    const drawnElevations = useStore((state) => state.efsElevations) || []
+    const pdfElevationInputs = useMemo(() => {
+        const w = (convertedPoints || []).find((el) => el.comments === 'efsWall')
+        const b = (convertedPoints || []).find((el) => el.comments === 'efsBoundary')
+        return mapElevationsToCalc(drawnElevations, {
+            wallPoints: w?.finalPoints || [],
+            boundaryPoints: b?.finalPoints || [],
+            hasSuppression: false,
+            columnSpacing: Number(columnSpacing) || 8,
+        })
+    }, [drawnElevations, convertedPoints, columnSpacing])
+    const usingPdfElevations = pdfElevationInputs.length > 0
     const derivedElevations = useMemo(() => {
+        if (usingPdfElevations) {
+            return pdfElevationInputs.map((row, i) => ({
+                id: row.id,
+                fromPdf: true,
+                name: row.name,
+                elevationNumber: i + 1,
+                index: i + 1,
+                width: row.width,
+                height: row.height,
+                boundaryDistance: row.boundary_distance,
+                unprotectedAreaM2: row.unprotectedAreaM2,
+                protectedAreaM2: row.protectedAreaM2,
+            }))
+        }
         const w = (convertedPoints || []).find((el) => el.comments === 'efsWall')
         const b = (convertedPoints || []).find((el) => el.comments === 'efsBoundary')
         if (!w || !w.finalPoints) return []
         return bre135ElevationsFromWall(w.finalPoints, b ? b.finalPoints : [])
-    }, [convertedPoints])
+    }, [usingPdfElevations, pdfElevationInputs, convertedPoints])
 
     const [isCommercial, setIsCommercial] = useState(true)
     const [breHeight, setBreHeight] = useState(18)
@@ -327,7 +354,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
             return {
                 boundary_distance: raw === '' ? NaN : Number(raw),
                 width: e.width,
-                height: Number(breHeight),
+                height: e.fromPdf ? e.height : Number(breHeight),
                 has_suppression: breSuppression,
             }
         })
@@ -786,7 +813,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
 
                         {derivedElevations.length === 0 ? (
                             <p className="text-sm text-gray-600 mb-3">
-                                Draw a wall polyline first — its corners define the elevations.
+                                Draw a wall polyline first — its corners define the elevations. Or upload an elevation PDF and calibrate each facade.
                             </p>
                         ) : (
                             <div className="overflow-x-auto">
@@ -795,14 +822,20 @@ const EfsPopup = ({ onClose, docked = false }) => {
                                         <tr className="text-left border-b">
                                             <th className="py-1 pr-2">Elevation</th>
                                             <th className="py-1 pr-2">Width (m)</th>
+                                            {usingPdfElevations && <th className="py-1 pr-2">Height (m)</th>}
+                                            {usingPdfElevations && <th className="py-1 pr-2">Unprotected (m²)</th>}
+                                            {usingPdfElevations && <th className="py-1 pr-2">Protected (m²)</th>}
                                             <th className="py-1 pr-2">Boundary dist (m)</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {derivedElevations.map((e, idx) => (
                                             <tr key={idx} className="border-b">
-                                                <td className="py-1 pr-2">{idx + 1}</td>
+                                                <td className="py-1 pr-2">{e.fromPdf ? e.name : idx + 1}</td>
                                                 <td className="py-1 pr-2">{e.width.toFixed(1)}</td>
+                                                {e.fromPdf && <td className="py-1 pr-2">{e.height.toFixed(1)}</td>}
+                                                {e.fromPdf && <td className="py-1 pr-2">{e.unprotectedAreaM2.toFixed(1)}</td>}
+                                                {e.fromPdf && <td className="py-1 pr-2">{e.protectedAreaM2.toFixed(1)}</td>}
                                                 <td className="py-1 pr-2">
                                                     <input
                                                         type="number"
