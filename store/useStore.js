@@ -109,8 +109,10 @@ const useStore = create(persist((set, get) => {
         // Warehouse GA plan overlay/switcher for EFS column placement:
         efsActivePlan: 'site', // 'site' | 'ga'
         efsGaPlan: null, // { pdfData, width, height, fileName }
+        efsGaFloorId: null, // backend floor id for floor_number 1 (GA Plan)
         efsGaAlignment: null, // { siteA, siteB, gaA, gaB, scale, angle }
-        efsGaAlignStep: null, // null | { step: 1 | 2, siteA, siteB, gaA? }
+        efsGaAlignStep: null, // null | { phase: 'site' | 'ga', step: 1 | 2, mode?: 'siteToGa' | 'gaToSite', siteA?, siteB?, gaA?, gaB? }
+        efsGaDraftWall: null, // null | { points } wall drawn on unaligned GA before GA->Site align
         // Per-region vertical band (issue #11), keyed by the drawn region
         // element's id: { base, top } in metres (default 0..elevation height).
         efsRegionConfig: {},
@@ -465,6 +467,9 @@ const useStore = create(persist((set, get) => {
         setEfsGaPlan: (gaPlan) => set(() => ({
             efsGaPlan: gaPlan,
         })),
+        setEfsGaFloorId: (id) => set(() => ({
+            efsGaFloorId: id,
+        })),
         setEfsGaAlignment: (alignment) => set(() => ({
             efsGaAlignment: alignment,
             efsGaAlignStep: null,
@@ -472,11 +477,16 @@ const useStore = create(persist((set, get) => {
         setEfsGaAlignStep: (step) => set(() => ({
             efsGaAlignStep: step,
         })),
+        setEfsGaDraftWall: (draft) => set(() => ({
+            efsGaDraftWall: draft,
+        })),
         clearEfsGaPlan: () => set(() => ({
             efsActivePlan: 'site',
             efsGaPlan: null,
+            efsGaFloorId: null,
             efsGaAlignment: null,
             efsGaAlignStep: null,
+            efsGaDraftWall: null,
         })),
         setEfsColumnSubMode: (mode) => set(() => ({
             efsColumnSubMode: mode === 'multi' ? 'multi' : 'single',
@@ -797,8 +807,10 @@ const useStore = create(persist((set, get) => {
                 efsSelectedColumns: null,
                 efsActivePlan: 'site',
                 efsGaPlan: null,
+                efsGaFloorId: null,
                 efsGaAlignment: null,
                 efsGaAlignStep: null,
+                efsGaDraftWall: null,
                 efsRegionConfig: {},
         // EFS report-image display options (canvas overlay visibility & line widths).
         efsShowScaleGrid: true,

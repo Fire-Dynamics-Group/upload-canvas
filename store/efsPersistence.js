@@ -67,23 +67,35 @@ const pickEfsSettings = (source) => {
 
 // Build the bulk-save payload for the projects API from store state.
 export function buildEfsPayload(s) {
+    const floors = [
+        {
+            floor_number: 0,
+            name: 'Site Plan',
+            canvas_dimensions: s.canvasDimensions,
+            pixels_per_mesh: s.pixelsPerMesh,
+            origin_pixels: s.originPixels,
+            settings: {},
+            elements: (s.elements || []).map(toElementIn),
+        },
+    ]
+    if (s.efsGaPlan || s.efsGaFloorId || s.efsGaAlignment) {
+        floors.push({
+            floor_number: 1,
+            name: 'GA Plan',
+            canvas_dimensions: s.efsGaPlan ? { width: s.efsGaPlan.width, height: s.efsGaPlan.height } : {},
+            pixels_per_mesh: 1,
+            origin_pixels: null,
+            settings: {},
+            elements: [],
+        })
+    }
     return {
         name: s.projectName || 'Untitled Project',
         settings: {
             efsSettings: pickEfsSettings(s),
             thumbnail: s.thumbnail ?? null,
         },
-        floors: [
-            {
-                floor_number: 0,
-                name: 'Site Plan',
-                canvas_dimensions: s.canvasDimensions,
-                pixels_per_mesh: s.pixelsPerMesh,
-                origin_pixels: s.originPixels,
-                settings: {},
-                elements: (s.elements || []).map(toElementIn),
-            },
-        ],
+        floors,
     }
 }
 
@@ -92,10 +104,12 @@ export function buildEfsPayload(s) {
 export function hydrateEfsState(project, floorDetail, state) {
     const ps = project.settings || {}
     const loadedElements = (floorDetail.elements || []).map(fromElementOut)
+    const gaFloor = (project.floors || []).find((f) => f.floor_number === 1 || f.name === 'GA Plan')
     return {
         projectId: project.id,
         projectName: project.name,
         floorId: floorDetail.id,
+        efsGaFloorId: gaFloor?.id ?? null,
         ...pickEfsSettings(ps.efsSettings),
         canvasDimensions: floorDetail.canvas_dimensions || {},
         pixelsPerMesh: floorDetail.pixels_per_mesh || 1,

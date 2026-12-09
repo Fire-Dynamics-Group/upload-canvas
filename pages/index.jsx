@@ -17,6 +17,7 @@ import useUserName from '../hooks/useUserName'
 import useCanvasPan from '../hooks/useCanvasPan'
 import { isDbBacked, autosaveSnapshot } from '../store/persistenceModes'
 import { savePdfToIndexedDB, loadPdfFromIndexedDB } from '../utils/pdfStorage'
+import { renderPdfToImageData } from '../utils/renderPdfToImageData'
 import { computeFramingScroll, elementPixelBox } from '../utils/viewportFraming'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
@@ -691,6 +692,18 @@ export default function Home() {
       } else {
         // No PDF yet - go to upload screen
         setIsContinuing(true)
+      }
+      if (project.mode === 'efs') {
+        const gaFloor = (project.floors || []).find((f) => f.floor_number === 1 || f.name === 'GA Plan')
+        if (gaFloor?.pdf_s3_key) {
+          try {
+            const { url: gaUrl } = await getFloorPdfUrl(projectId, gaFloor.id)
+            const gaRendered = await renderPdfToImageData(gaUrl)
+            useStore.getState().setEfsGaPlan({ ...gaRendered, fileName: 'ga-plan.pdf' })
+          } catch (gaErr) {
+            console.warn('Failed to load GA PDF from S3:', gaErr)
+          }
+        }
       }
     } catch (err) {
       console.error('Failed to load project:', err)

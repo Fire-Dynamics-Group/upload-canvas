@@ -6,6 +6,8 @@ import { polylineLength, splitIntoElevations } from '../utils/efsViewFactor'
 import { computeMultiDropShadowStations, normaliseInteriorStations, remapProtectedBays, resolveElevationStations } from '../utils/efsColumnPlacement'
 import { assessCanvasElevation, endOptions } from '../utils/efsCanvasBays'
 import { renderPdfToImageData } from '../utils/renderPdfToImageData'
+import { clearGaPdfFromIndexedDB, loadGaPdfFromIndexedDB, saveGaPdfToIndexedDB } from '../utils/pdfStorage'
+import { saveProjectToServer, uploadFloorPdf } from './ApiCalls'
 
 const drawingTools = [
     { tool: 'selection', comment: '', label: 'Select', hint: 'Select and edit drawing points', icon: 'M5 3l14 10-7 1-3 7z' },
@@ -61,7 +63,9 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
     const setGaAlignment = useStore(s => s.setEfsGaAlignment)
     const gaAlignStep = useStore(s => s.efsGaAlignStep)
     const setGaAlignStep = useStore(s => s.setEfsGaAlignStep)
+    const gaDraftWall = useStore(s => s.efsGaDraftWall)
     const clearGaPlan = useStore(s => s.clearEfsGaPlan)
+    const projectId = useStore(s => s.projectId)
     const efsCalcDone = useStore(s => s.efsCalcDone)
     const gaInputRef = useRef(null)
     const [gaLoading, setGaLoading] = useState(false)
@@ -103,9 +107,27 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
     // The inputs stay mounted while geometry changes on the canvas.
     useEffect(() => { useStore.getState().setConvertedPoints() }, [elements, scale, canvasHeight])
 
+    // Auto-restore cached GA PDF from IndexedDB on reload/project open.
+    useEffect(() => {
+        if (gaPlan) return
+        let cancelled = false
+        loadGaPdfFromIndexedDB(projectId).then(async (saved) => {
+            if (cancelled || !saved?.arrayBuffer) return
+            try {
+                const rendered = await renderPdfToImageData(saved.arrayBuffer.slice(0))
+                if (!cancelled) {
+                    setGaPlan({ ...rendered, fileName: saved.fileName || 'ga.pdf' })
+                }
+            } catch (err) {
+                console.warn('Failed to restore GA PDF:', err)
+            }
+        })
+        return () => { cancelled = true }
+    }, [projectId, gaPlan, setGaPlan])
+
     const choose = (nextTool, nextComment) => {
         const state = useStore.getState()
-        if (nextTool === 'polyline' || nextTool === 'efsBay') {
+        if (nextTool === 'efsBay' || (nextTool === 'polyline' && nextComment !== 'efsWall')) {
             state.setEfsActivePlan('site')
         }
         state.setSelectedElement(null)
@@ -116,7 +138,13 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
     const startGaAlignment = () => {
         setGaAlignment(null)
         setActivePlan('site')
-        setGaAlignStep({ phase: 'site', step: 1 })
+        setGaAlignStep({ phase: 'site', step: 1, mode: 'siteToGa' })
+    }
+
+    const startReverseGaAlignment = () => {
+        setGaAlignment(null)
+        setActivePlan('ga')
+        setGaAlignStep({ phase: 'ga', step: 1, mode: 'gaToSite' })
     }
 
     const handleGaFileChange = async (e) => {
@@ -126,15 +154,36 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
         setGaLoading(true)
         try {
             const buf = await file.arrayBuffer()
+            await saveGaPdfToIndexedDB(buf.slice(0), file.name, projectId)
             const rendered = await renderPdfToImageData(buf)
             setGaPlan({ ...rendered, fileName: file.name })
-            const wallEl = (useStore.getState().elements || []).find((el) => el.comments === 'efsWall')
-            if (wallEl?.points?.length >= 2) {
-                setGaAlignment(null)
-                setActivePlan('site')
-                setGaAlignStep({ phase: 'site', step: 1 })
-            } else {
+            const st = useStore.getState()
+            if (st.projectId) {
+                try {
+                    let gaFloorId = st.efsGaFloorId
+                    if (!gaFloorId) {
+                        const saved = await saveProjectToServer(st.projectId, st.buildSavePayload())
+                        const gaFloor = (saved?.floors || []).find((f) => f.floor_number === 1 || f.name === 'GA Plan')
+                        gaFloorId = gaFloor?.id ?? null
+                        if (gaFloorId) st.setEfsGaFloorId(gaFloorId)
+                    }
+                    if (gaFloorId) {
+                        await uploadFloorPdf(st.projectId, gaFloorId, file)
+                    }
+                } catch (err) {
+                    console.warn('Failed to upload GA PDF to S3:', err)
+                }
+            }
+            if (st.efsGaAlignment) {
                 setActivePlan('ga')
+            } else {
+                const wallEl = (st.elements || []).find((el) => el.comments === 'efsWall')
+                if (wallEl?.points?.length >= 2) {
+                    setActivePlan('site')
+                    setGaAlignStep({ phase: 'site', step: 1, mode: 'siteToGa' })
+                } else {
+                    setActivePlan('ga')
+                }
             }
         } finally {
             setGaLoading(false)
@@ -195,17 +244,18 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                         const hasWall = Boolean((elements || []).find((el) => el.comments === 'efsWall')?.points?.length >= 2)
                         if (gaAlignStep) {
                             const isSite = gaAlignStep.phase === 'site'
+                            const isReverse = gaAlignStep.mode === 'gaToSite'
                             return (
                                 <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-emerald-900 space-y-1.5">
                                     <div className="font-semibold">
                                         {isSite
-                                            ? `Site Plan: Pick corner ${gaAlignStep.step} of 2`
-                                            : `GA Plan: Match corner ${gaAlignStep.step} of 2`}
+                                            ? `Site Plan: ${isReverse ? 'Match' : 'Pick'} corner ${gaAlignStep.step} of 2`
+                                            : `GA Plan: ${isReverse ? 'Pick' : 'Match'} corner ${gaAlignStep.step} of 2`}
                                     </div>
                                     <p className="text-[11px] opacity-80">
-                                        {isSite
-                                            ? 'Drop 2 corners on Site Plan — then we jump to GA.'
-                                            : 'Click the same 2 corners on the GA Plan.'}
+                                        {isReverse
+                                            ? (isSite ? 'Click the matching 2 corners on Site Plan.' : 'Drop 2 corners on GA wall — then we jump to Site Plan.')
+                                            : (isSite ? 'Drop 2 corners on Site Plan — then we jump to GA.' : 'Click the same 2 corners on the GA Plan.')}
                                     </p>
                                     <button
                                         type="button"
@@ -221,8 +271,18 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                         if (!gaAlignment) {
                             return (
                                 <div className="space-y-1.5">
-                                    {!hasWall ? (
-                                        <p className="text-[11px] text-amber-700">Draw building wall on Site Plan first to align GA.</p>
+                                    {gaDraftWall?.points?.length >= 2 ? (
+                                        <button
+                                            type="button"
+                                            onClick={startReverseGaAlignment}
+                                            className="w-full rounded bg-emerald-600 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                                        >
+                                            Align GA wall to Site Plan (2 clicks)
+                                        </button>
+                                    ) : !hasWall ? (
+                                        <p className="text-[11px] text-amber-700">
+                                            Use <b>Build wall</b> here on the GA, or draw the wall on Site Plan first.
+                                        </p>
                                     ) : (
                                         <button
                                             type="button"
@@ -250,7 +310,7 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={clearGaPlan}
+                                        onClick={() => { clearGaPdfFromIndexedDB(projectId); clearGaPlan() }}
                                         className="rounded border border-rose-200 bg-white px-1.5 py-0.5 text-rose-700 hover:bg-rose-50"
                                     >
                                         Remove
@@ -285,7 +345,7 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                             ? 'Set column spacing on the right, then click a wall segment. Column distances update after each click.'
                             : tool === 'polyline'
                                 ? 'Click to add points. Press Enter to finish the line.'
-                                : 'Click or box-drag columns to move or delete, or select a drawing point to edit it.'}
+                                : 'Select a drawing element or corner to move or delete it.'}
                 </p>
                 {(selectedColumns?.indices?.length > 0 || (tool !== 'efsColumn' && lastWiped)) && (() => {
                     const selCount = selectedColumns?.indices?.length || 0
@@ -338,26 +398,31 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                     return (
                         <div className="mb-3 space-y-1.5 text-xs">
                             {selCount > 0 && (
-                                <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-2">
-                                    <span className="font-medium text-slate-800">
-                                        {selCount} {selCount === 1 ? 'column' : 'columns'} selected
-                                    </span>
-                                    <div className="flex items-center gap-1">
-                                        <button
-                                            type="button"
-                                            onClick={handleRemoveSelected}
-                                            className="rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-700"
-                                        >
-                                            Remove
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setSelectedColumns(null)}
-                                            className="rounded border border-slate-300 bg-white px-1.5 py-1 text-slate-600 hover:bg-slate-100"
-                                        >
-                                            Clear
-                                        </button>
+                                <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-2 space-y-1.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-medium text-slate-800">
+                                            {selCount} {selCount === 1 ? 'column' : 'columns'} selected
+                                        </span>
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={handleRemoveSelected}
+                                                className="rounded bg-rose-600 px-2 py-1 font-semibold text-white hover:bg-rose-700"
+                                            >
+                                                Remove
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedColumns(null)}
+                                                className="rounded border border-slate-300 bg-white px-1.5 py-1 text-slate-600 hover:bg-slate-100"
+                                            >
+                                                Clear
+                                            </button>
+                                        </div>
                                     </div>
+                                    <p className="text-[11px] text-slate-600">
+                                        Drag dot to move · Press Del, right-click, or click Remove to delete.
+                                    </p>
                                 </div>
                             )}
                             {tool !== 'efsColumn' && lastWiped && (

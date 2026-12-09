@@ -15,7 +15,7 @@ import {
     snapMultiStartTarget,
     snapToElevation,
 } from '../utils/efsColumnPlacement'
-import { computeGaAlignment, projectElementsToGa } from '../utils/efsGaAlignment'
+import { computeGaAlignment, projectElementsToGa, transformGaToSite, transformSiteToGa } from '../utils/efsGaAlignment'
 import ScalePopup from './ScalePopup'
 import FDRobot from './FDRobot'
 import { CSVLink } from 'react-csv'
@@ -349,6 +349,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const efsGaPlan = useStore((state) => state.efsGaPlan)
     const efsGaAlignment = useStore((state) => state.efsGaAlignment)
     const efsGaAlignStep = useStore((state) => state.efsGaAlignStep)
+    const efsGaDraftWall = useStore((state) => state.efsGaDraftWall)
     const efsShowDistanceArrows = useStore((state) => state.efsShowDistanceArrows)
     const efsShowDistances = useStore((state) => state.efsShowDistances)
     const efsShowGridSquares = useStore((state) => state.efsShowGridSquares)
@@ -381,6 +382,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const [efsColumnDrag, setEfsColumnDrag] = useState(null)
     const [efsColumnStartDrag, setEfsColumnStartDrag] = useState(null)
     const [efsColumnMarquee, setEfsColumnMarquee] = useState(null)
+    const [efsWallVertexDrag, setEfsWallVertexDrag] = useState(null)
     const [scalePoints, setScalePoints] = useState([])
     const canvasWidth = dimensions.width
     const canvasHeight = dimensions.height
@@ -588,9 +590,19 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     if (tool == 'polyline') {
                         // if selection == true; then finalise position
                         if (currentPoly.length > 0 ) {
-                            let current_el = returnElementObject(tool, currentPoly, comment)
-                            addElement(current_el)
-                            
+                            const st = useStore.getState()
+                            const isGaWall = st.currentMode === 'efs' && st.efsActivePlan === 'ga' && comment === 'efsWall'
+                            if (isGaWall && !st.efsGaAlignment) {
+                                st.setEfsGaDraftWall({ points: currentPoly })
+                            } else {
+                                const isGaAligned = isGaWall && Boolean(st.efsGaAlignment)
+                                const pts = isGaAligned ? currentPoly.map((p) => transformGaToSite(p, st.efsGaAlignment)) : currentPoly
+                                if (isGaAligned) {
+                                    (st.elements || []).filter((el) => el.comments === 'efsWall').forEach((el) => removeElement(el.id))
+                                }
+                                let current_el = returnElementObject(tool, pts, comment)
+                                addElement(current_el)
+                            }
                         }
                         // actions when first one drawn -> will guide be removed?
                         setIsDrawing(false)
@@ -733,8 +745,25 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                         const d = Math.hypot(raw.x - v.x, raw.y - v.y)
                         if (d < bestD) { bestD = d; pt = { x: v.x, y: v.y } }
                     }
+                } else if (efsGaAlignStep.phase === 'ga' && efsGaDraftWall?.points?.length) {
+                    const thresh = canvasSnapThreshold(14, zoom)
+                    let bestD = thresh
+                    for (const v of efsGaDraftWall.points) {
+                        const d = Math.hypot(raw.x - v.x, raw.y - v.y)
+                        if (d < bestD) { bestD = d; pt = { x: v.x, y: v.y } }
+                    }
                 }
                 setEfsColumnHoverPt(pt)
+                return
+            }
+            if (currentMode === 'efs' && efsWallVertexDrag) {
+                let pt = raw
+                if (event.ctrlKey && efsWallVertexDrag.adjPt) {
+                    const dx = Math.abs(raw.x - efsWallVertexDrag.adjPt.x)
+                    const dy = Math.abs(raw.y - efsWallVertexDrag.adjPt.y)
+                    pt = dx < dy ? { x: efsWallVertexDrag.adjPt.x, y: raw.y } : { x: raw.x, y: efsWallVertexDrag.adjPt.y }
+                }
+                setEfsWallVertexDrag((prev) => (prev ? { ...prev, pt } : null))
                 return
             }
             if (currentMode === 'efs' && efsColumnMarquee) {
@@ -863,7 +892,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         return () => {
             window.removeEventListener("mousemove", handleMouseMove)
         }
-    }, [isDrawing, currentPoly, scalePoints, tool, currentRect, selectedElement, comment, pixelsPerMesh, elements, isShiftPressed, isCtrlPressed, currentMode, hasScale, zoom, efsColumnDrag, efsColumnStartDrag, efsColumnMarquee, efsActivePlan, efsGaAlignStep])
+    }, [isDrawing, currentPoly, scalePoints, tool, currentRect, selectedElement, comment, pixelsPerMesh, elements, isShiftPressed, isCtrlPressed, currentMode, hasScale, zoom, efsColumnDrag, efsColumnStartDrag, efsColumnMarquee, efsWallVertexDrag, efsActivePlan, efsGaAlignStep, efsGaDraftWall])
 
     function deltaGridlines(pxPerMesh, tool) { // actioned if debug mode and after scale set normally
         setPixelsPerMesh(pxPerMesh)
@@ -1120,7 +1149,10 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         }
         if (selectedElement) {
             // draw dashed box around element
-            let selectedPoints = selectedElement["element"]["points"]
+            const isGaWallSel = currentMode === 'efs' && efsActivePlan === 'ga' && Boolean(efsGaAlignment) && selectedElement["element"]["comments"] === 'efsWall'
+            let selectedPoints = isGaWallSel
+                ? selectedElement["element"]["points"].map((p) => transformSiteToGa(p, efsGaAlignment))
+                : selectedElement["element"]["points"]
             let selectedType = selectedElement["element"]["type"]
             let rectOutlinePoints = (selectedType === 'rect') ? selectedPoints : [selectedElement["pointerDown"]]
             // if mesh/rect then needs to use delta for max and min y
@@ -1568,6 +1600,20 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         // boundary, labelled with the distance in metres.
         if (currentMode === 'efs') {
             if (isGaView && !efsGaAlignment) {
+                if (efsGaDraftWall?.points?.length >= 2) {
+                    context.save()
+                    context.strokeStyle = '#eab308'
+                    context.lineWidth = efsWallLineWidth
+                    context.lineJoin = 'round'
+                    context.lineCap = 'round'
+                    context.beginPath()
+                    context.moveTo(efsGaDraftWall.points[0].x, efsGaDraftWall.points[0].y)
+                    for (let i = 1; i < efsGaDraftWall.points.length; i++) {
+                        context.lineTo(efsGaDraftWall.points[i].x, efsGaDraftWall.points[i].y)
+                    }
+                    context.stroke()
+                    context.restore()
+                }
                 if (efsGaAlignStep) {
                     const drawCornerPin = (pt, label) => {
                         context.save()
@@ -1667,6 +1713,28 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                         context.moveTo(efsColumnHoverPt.x, efsColumnHoverPt.y - 14)
                         context.lineTo(efsColumnHoverPt.x, efsColumnHoverPt.y + 14)
                         context.stroke()
+                        context.restore()
+                    }
+                }
+                if (efsWallVertexDrag && isGaView) {
+                    const wall = viewElements.find((el) => el.id === efsWallVertexDrag.elId)
+                    if (wall?.points?.length >= 2) {
+                        const previewPts = wall.points.map((p, idx) =>
+                            efsWallVertexDrag.indices.includes(idx) ? efsWallVertexDrag.pt : p,
+                        )
+                        context.save()
+                        context.strokeStyle = '#f97316'
+                        context.lineWidth = 3
+                        context.setLineDash([6, 4])
+                        context.beginPath()
+                        context.moveTo(previewPts[0].x, previewPts[0].y)
+                        for (let i = 1; i < previewPts.length; i++) context.lineTo(previewPts[i].x, previewPts[i].y)
+                        context.stroke()
+                        context.setLineDash([])
+                        context.fillStyle = '#f97316'
+                        context.beginPath()
+                        context.arc(efsWallVertexDrag.pt.x, efsWallVertexDrag.pt.y, 7, 0, Math.PI * 2)
+                        context.fill()
                         context.restore()
                     }
                 }
@@ -1814,7 +1882,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsActivePlan, efsGaPlan, efsGaAlignment, efsGaAlignStep, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [canvasWidth, canvasHeight, currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsWallVertexDrag, efsActivePlan, efsGaPlan, efsGaAlignment, efsGaAlignStep, efsGaDraftWall, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
@@ -2031,6 +2099,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         if (currentMode === 'efs' && efsGaAlignStep) {
             let pt = canvasPoint(event, canvasRef.current)
             const state = useStore.getState()
+            const isReverse = efsGaAlignStep.mode === 'gaToSite'
             if (efsGaAlignStep.phase === 'site') {
                 const wall = elements.find((el) => el.comments === 'efsWall')
                 const thresh = canvasSnapThreshold(14, zoom)
@@ -2039,20 +2108,57 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     const d = Math.hypot(pt.x - v.x, pt.y - v.y)
                     if (d < bestD) { bestD = d; pt = { x: v.x, y: v.y } }
                 }
-                if (efsGaAlignStep.step === 1) {
-                    state.setEfsGaAlignStep({ phase: 'site', step: 2, siteA: pt })
+                if (!isReverse) {
+                    if (efsGaAlignStep.step === 1) {
+                        state.setEfsGaAlignStep({ phase: 'site', step: 2, mode: 'siteToGa', siteA: pt })
+                    } else {
+                        state.setEfsActivePlan('ga')
+                        state.setEfsGaAlignStep({ phase: 'ga', step: 1, mode: 'siteToGa', siteA: efsGaAlignStep.siteA, siteB: pt })
+                    }
                 } else {
-                    state.setEfsActivePlan('ga')
-                    state.setEfsGaAlignStep({ phase: 'ga', step: 1, siteA: efsGaAlignStep.siteA, siteB: pt })
+                    if (efsGaAlignStep.step === 1) {
+                        state.setEfsGaAlignStep({ ...efsGaAlignStep, step: 2, siteA: pt })
+                    } else {
+                        const alignment = computeGaAlignment(efsGaAlignStep.siteA, pt, efsGaAlignStep.gaA, efsGaAlignStep.gaB)
+                        if (alignment) {
+                            const draft = state.efsGaDraftWall
+                            if (draft?.points?.length >= 2) {
+                                (state.elements || []).filter((el) => el.comments === 'efsWall').forEach((el) => removeElement(el.id))
+                                const sitePts = draft.points.map((p) => transformGaToSite(p, alignment))
+                                addElement(returnElementObject('polyline', sitePts, 'efsWall'))
+                                state.setEfsGaDraftWall(null)
+                            }
+                            state.setEfsGaAlignment(alignment)
+                            state.setEfsActivePlan('ga')
+                            state.setTool('efsColumn')
+                        }
+                    }
                 }
             } else {
-                if (efsGaAlignStep.step === 1) {
-                    state.setEfsGaAlignStep({ ...efsGaAlignStep, step: 2, gaA: pt })
+                if (isReverse && state.efsGaDraftWall?.points?.length) {
+                    const thresh = canvasSnapThreshold(14, zoom)
+                    let bestD = thresh
+                    for (const v of state.efsGaDraftWall.points) {
+                        const d = Math.hypot(pt.x - v.x, pt.y - v.y)
+                        if (d < bestD) { bestD = d; pt = { x: v.x, y: v.y } }
+                    }
+                }
+                if (!isReverse) {
+                    if (efsGaAlignStep.step === 1) {
+                        state.setEfsGaAlignStep({ ...efsGaAlignStep, step: 2, gaA: pt })
+                    } else {
+                        const alignment = computeGaAlignment(efsGaAlignStep.siteA, efsGaAlignStep.siteB, efsGaAlignStep.gaA, pt)
+                        if (alignment) {
+                            state.setEfsGaAlignment(alignment)
+                            state.setTool('efsColumn')
+                        }
+                    }
                 } else {
-                    const alignment = computeGaAlignment(efsGaAlignStep.siteA, efsGaAlignStep.siteB, efsGaAlignStep.gaA, pt)
-                    if (alignment) {
-                        state.setEfsGaAlignment(alignment)
-                        state.setTool('efsColumn')
+                    if (efsGaAlignStep.step === 1) {
+                        state.setEfsGaAlignStep({ phase: 'ga', step: 2, mode: 'gaToSite', gaA: pt })
+                    } else {
+                        state.setEfsActivePlan('site')
+                        state.setEfsGaAlignStep({ phase: 'site', step: 1, mode: 'gaToSite', gaA: efsGaAlignStep.gaA, gaB: pt })
                     }
                 }
             }
@@ -2188,10 +2294,20 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     newP = snapVertexWithPointPriority(newP, null, currentPoly, isShiftPressed)
                     context.fillRect(newP.x - dimension/2, newP.y - dimension/2, dimension, dimension)
                     if (prevIndex === 1) {
-                        // add element
-                        // reset currentPoly
-                        let current_el = returnElementObject(tool, [currentPoly[0], newP], comment)
-                        addElement(current_el)
+                        const st = useStore.getState()
+                        const isGaWall = st.currentMode === 'efs' && st.efsActivePlan === 'ga' && comment === 'efsWall'
+                        const rawPts = [currentPoly[0], newP]
+                        if (isGaWall && !st.efsGaAlignment) {
+                            st.setEfsGaDraftWall({ points: rawPts })
+                        } else {
+                            const isGaAligned = isGaWall && Boolean(st.efsGaAlignment)
+                            const pts = isGaAligned ? rawPts.map((p) => transformGaToSite(p, st.efsGaAlignment)) : rawPts
+                            if (isGaAligned) {
+                                (st.elements || []).filter((el) => el.comments === 'efsWall').forEach((el) => removeElement(el.id))
+                            }
+                            let current_el = returnElementObject(tool, pts, comment)
+                            addElement(current_el)
+                        }
                         setIsDrawing(false)
                         setCurrentPoly([])
                         setSnapGuides([])
@@ -2220,10 +2336,20 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 // close the polygon and finalize (like Figma/Bluebeam)
                 const CLOSE_SNAP_PX = canvasSnapThreshold(SNAP_SCREEN_PX, zoom)
                 if (currentPoly.length >= 3 && calcDistance(newP, currentPoly[0]) < CLOSE_SNAP_PX) {
-                    // Close by adding first point, finalize the element
+                    const st = useStore.getState()
+                    const isGaWall = st.currentMode === 'efs' && st.efsActivePlan === 'ga' && comment === 'efsWall'
                     const closedPoly = [...currentPoly, currentPoly[0]]
-                    let current_el = returnElementObject(tool, closedPoly, comment)
-                    addElement(current_el)
+                    if (isGaWall && !st.efsGaAlignment) {
+                        st.setEfsGaDraftWall({ points: closedPoly })
+                    } else {
+                        const isGaAligned = isGaWall && Boolean(st.efsGaAlignment)
+                        const pts = isGaAligned ? closedPoly.map((p) => transformGaToSite(p, st.efsGaAlignment)) : closedPoly
+                        if (isGaAligned) {
+                            (st.elements || []).filter((el) => el.comments === 'efsWall').forEach((el) => removeElement(el.id))
+                        }
+                        let current_el = returnElementObject(tool, pts, comment)
+                        addElement(current_el)
+                    }
                     setIsDrawing(false)
                     setCurrentPoly([])
                     setSnapGuides([])
@@ -2310,10 +2436,10 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             if (currentMode === 'efs') {
                 const st = useStore.getState()
                 const { isGaView, align, viewElements, viewPxPerM } = getEfsView(st)
-                if (isGaView && !align) return
-                const wall = viewElements.find((el) => el.comments === 'efsWall')
-                const elevations = wall?.points?.length >= 2 ? splitIntoElevations(wall.points) : []
-                if (elevations.length && viewPxPerM > 0) {
+                const trySelectColumnToColumnMode = () => {
+                    const wall = viewElements.find((el) => el.comments === 'efsWall')
+                    const elevations = wall?.points?.length >= 2 ? splitIntoElevations(wall.points) : []
+                    if (!elevations.length || !(viewPxPerM > 0)) return false
                     const activeIdx = Math.min(st.efsActiveElevation || 0, elevations.length - 1)
                     const order = [activeIdx, ...elevations.map((_, i) => i).filter((i) => i !== activeIdx)]
                     for (const elevIdx of order) {
@@ -2325,33 +2451,63 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                         const existingInteriorM = stationsM.slice(1, -1)
                         const hit = hitColumnStation(face.points, existingInteriorM, pointer, viewPxPerM, canvasSnapThreshold(12, zoom))
                         if (hit) {
-                            const curSel = st.efsSelectedColumns
-                            const dragIndices = (curSel?.elevIdx === elevIdx && curSel.indices.includes(hit.interiorIndex))
-                                ? curSel.indices
-                                : [hit.interiorIndex]
-                            if (dragIndices.length === 1 && dragIndices[0] === hit.interiorIndex) {
-                                st.setEfsSelectedColumns({ elevIdx, indices: dragIndices })
-                            }
-                            const bounds = groupDeltaBounds(existingInteriorM, dragIndices, faceWidthM)
-                            setEfsColumnDrag({
-                                elevIdx,
-                                indices: dragIndices,
-                                anchorDistM: hit.distM,
-                                deltaM: 0,
-                                moved: false,
-                                minDeltaM: bounds.minDeltaM,
-                                maxDeltaM: bounds.maxDeltaM,
-                            })
                             assignSelection(null)
                             setCandidateCycleState(null)
+                            st.setEfsActiveElevation(elevIdx)
+                            st.setTool('efsColumn')
+                            st.setEfsColumnSubMode('single')
+                            st.setEfsSelectedColumns({ elevIdx, indices: [hit.interiorIndex] })
+                            return true
+                        }
+                    }
+                    return false
+                }
+                if (isGaView) {
+                    if (!align) return
+                    const gaWall = viewElements.find((el) => el.comments === 'efsWall')
+                    if (gaWall?.points?.length >= 2) {
+                        const vThresh = canvasSnapThreshold(16, zoom)
+                        let hitIdx = -1
+                        let bestD = vThresh
+                        gaWall.points.forEach((p, idx) => {
+                            const d = Math.hypot(pointer.x - p.x, pointer.y - p.y)
+                            if (d < bestD) { bestD = d; hitIdx = idx }
+                        })
+                        if (hitIdx >= 0) {
+                            const targetPt = gaWall.points[hitIdx]
+                            const indices = gaWall.points
+                                .map((p, idx) => (Math.hypot(p.x - targetPt.x, p.y - targetPt.y) < 1e-4 ? idx : -1))
+                                .filter((idx) => idx >= 0)
+                            const adjPt = gaWall.points[hitIdx > 0 ? hitIdx - 1 : 1] || null
+                            st.setEfsSelectedColumns(null)
+                            setEfsWallVertexDrag({ elId: gaWall.id, indices, pt: { x: targetPt.x, y: targetPt.y }, adjPt })
                             event.preventDefault()
                             return
                         }
+                        const wallCands = collectSelectionCandidates(pointer, [gaWall], 40, currentMode)
+                        if (wallCands.length > 0) {
+                            const origWall = (st.elements || []).find((el) => el.id === gaWall.id)
+                            if (origWall) {
+                                st.setEfsSelectedColumns(null)
+                                assignSelection({ element: origWall, pointerDown: wallCands[0].pointerDown })
+                                setCandidateCycleState(null)
+                                event.preventDefault()
+                                return
+                            }
+                        }
                     }
-                }
-                if (isGaView) {
+                    if (trySelectColumnToColumnMode()) {
+                        event.preventDefault()
+                        return
+                    }
+                    assignSelection(null)
+                    setCandidateCycleState(null)
                     st.setEfsSelectedColumns(null)
-                    setEfsColumnMarquee({ x1: pointer.x, y1: pointer.y, x2: pointer.x, y2: pointer.y })
+                    event.preventDefault()
+                    return
+                }
+                const siteCands = collectSelectionCandidates(pointer, elements, 40, currentMode)
+                if (siteCands.length === 0 && trySelectColumnToColumnMode()) {
                     event.preventDefault()
                     return
                 }
@@ -2441,6 +2597,21 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         pointerHeldRef.current = false
     }
     function handlePointerUp(event){
+        if (currentMode === 'efs' && efsWallVertexDrag) {
+            pointerHeldRef.current = false
+            const drag = efsWallVertexDrag
+            setEfsWallVertexDrag(null)
+            const st = useStore.getState()
+            if (st.efsGaAlignment) {
+                const sitePt = transformGaToSite(drag.pt, st.efsGaAlignment)
+                const origEl = (st.elements || []).find((el) => el.id === drag.elId)
+                if (origEl?.points) {
+                    const nextPoints = origEl.points.map((p, idx) => (drag.indices.includes(idx) ? sitePt : p))
+                    changeElement({ ...origEl, points: nextPoints })
+                }
+            }
+            return
+        }
         if (currentMode === 'efs' && efsColumnMarquee) {
             pointerHeldRef.current = false
             const box = efsColumnMarquee
@@ -2699,12 +2870,18 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
           }}
         >
           <div style={{ color: '#047857', fontSize: 11, fontWeight: 600 }}>
-            {efsGaAlignStep.phase === 'site' ? 'Align GA · Step 1 of 2 (Site Plan)' : 'Align GA · Step 2 of 2 (GA Plan)'}
+            {efsGaAlignStep.mode === 'gaToSite'
+              ? (efsGaAlignStep.phase === 'ga' ? 'Align GA Wall · Step 1 of 2 (GA Plan)' : 'Align GA Wall · Step 2 of 2 (Site Plan)')
+              : (efsGaAlignStep.phase === 'site' ? 'Align GA · Step 1 of 2 (Site Plan)' : 'Align GA · Step 2 of 2 (GA Plan)')}
           </div>
           <strong>
-            {efsGaAlignStep.phase === 'site'
-              ? (efsGaAlignStep.step === 1 ? 'Click reference corner 1' : 'Click reference corner 2')
-              : (efsGaAlignStep.step === 1 ? 'Click matching corner 1 on GA' : 'Click matching corner 2 on GA')}
+            {efsGaAlignStep.mode === 'gaToSite'
+              ? (efsGaAlignStep.phase === 'ga'
+                  ? (efsGaAlignStep.step === 1 ? 'Click corner 1 on GA wall' : 'Click corner 2 on GA wall')
+                  : (efsGaAlignStep.step === 1 ? 'Click matching corner 1 on Site Plan' : 'Click matching corner 2 on Site Plan'))
+              : (efsGaAlignStep.phase === 'site'
+                  ? (efsGaAlignStep.step === 1 ? 'Click reference corner 1' : 'Click reference corner 2')
+                  : (efsGaAlignStep.step === 1 ? 'Click matching corner 1 on GA' : 'Click matching corner 2 on GA'))}
           </strong>
           <div style={{ fontSize: 11, marginTop: 3, color: '#475569' }}>
             {efsGaAlignStep.phase === 'site' ? 'Snaps to wall corners · ' : ''}Esc to cancel · Middle mouse to pan
