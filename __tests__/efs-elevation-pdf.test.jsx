@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import {
     assignElevationFloorNumber,
     calibrateTwoPointScale,
@@ -13,6 +13,8 @@ import {
 import { assessElevationBays, buildEmitter, celsiusToKelvin, splitIntoElevations } from '../utils/efsViewFactor'
 import { buildEfsPayload, hydrateEfsState } from '../store/efsPersistence'
 import EfsWorkspaceTools from '../Components/EfsWorkspaceTools'
+import EfsElevationOverlay from '../Components/EfsElevationOverlay'
+import * as renderPdf from '../utils/renderPdfToImageData'
 import useStore from '../store/useStore'
 
 const northBox = { x: 40, y: 40, width: 300, height: 200 }
@@ -443,6 +445,78 @@ describe('elevation PDF panel', () => {
         const wasChecked = flip.checked
         fireEvent.click(flip)
         expect(useStore.getState().efsElevations.find((item) => item.name === 'North').flip).toBe(!wasChecked)
+    })
+
+    it('keeps facade drawing armed so the next drag adds another elevation', () => {
+        useStore.setState({
+            efsElevations: [],
+            efsElevationDraw: { mode: 'region' },
+            efsElevationPdfById: {
+                'sheet-1': { pdfData: { coloured: { data: [] } }, width: 900, height: 500 },
+            },
+        })
+        const previousCapture = HTMLElement.prototype.setPointerCapture
+        HTMLElement.prototype.setPointerCapture = () => {}
+        try {
+            render(<EfsElevationOverlay zoom={1} />)
+            const overlay = screen.getByTestId('elevation-overlay')
+            const drag = (x1, y1, x2, y2) => {
+                const pointer = (type, x, y) => act(() => {
+                    const event = new Event(type, { bubbles: true, cancelable: true })
+                    Object.defineProperties(event, {
+                        button: { value: 0 },
+                        pointerId: { value: 1 },
+                        clientX: { value: x },
+                        clientY: { value: y },
+                    })
+                    overlay.dispatchEvent(event)
+                })
+                pointer('pointerdown', x1, y1)
+                pointer('pointermove', x2, y2)
+                pointer('pointerup', x2, y2)
+            }
+            drag(20, 30, 200, 180)
+            drag(300, 30, 520, 180)
+            const drawn = useStore.getState().efsElevations
+            expect(drawn.map((item) => item.name)).toEqual(['Elevation 1', 'Elevation 2'])
+            expect(drawn[0].box.width).toBeGreaterThan(10)
+            expect(drawn[1].box.width).toBeGreaterThan(10)
+            expect(useStore.getState().efsElevationDraw).toEqual({ mode: 'region' })
+        } finally {
+            HTMLElement.prototype.setPointerCapture = previousCapture
+        }
+    })
+
+    it('adds an elevation sheet when a PDF is dropped on the panel', async () => {
+        useStore.setState({
+            projectId: null,
+            efsActivePlan: 'site',
+            efsActiveElevationSheetId: null,
+            efsElevationSheets: [],
+            efsElevations: [],
+        })
+        const spy = vi.spyOn(renderPdf, 'renderPdfToImageData').mockResolvedValue({
+            pdfData: { coloured: { data: [1] } },
+            width: 120,
+            height: 80,
+        })
+        try {
+            render(<EfsWorkspaceTools onChangeMode={() => {}} />)
+            const zone = screen.getByText('Elevation PDFs').parentElement.parentElement
+            const file = {
+                name: 'west-elevation.pdf',
+                type: 'application/pdf',
+                arrayBuffer: async () => new Uint8Array([37, 80, 68, 70]).buffer,
+            }
+            fireEvent.drop(zone, { dataTransfer: { files: [file] } })
+            await waitFor(() => {
+                expect(useStore.getState().efsElevationSheets.map((sheet) => sheet.fileName)).toContain('west-elevation.pdf')
+            })
+            expect(useStore.getState().efsActivePlan).toBe('elevation')
+            expect(useStore.getState().efsElevationDraw).toEqual({ mode: 'region' })
+        } finally {
+            spy.mockRestore()
+        }
     })
 })
 

@@ -35,7 +35,9 @@ export default function EfsElevationOverlay({ zoom = 1 }) {
     }
 
     const onPointerDown = (event) => {
-        if (event.button !== 0 || !draw) return
+        // A primary press reports button 0. Ignore other buttons. An event that
+        // does not carry a button (some pen and test events) is still a press.
+        if ((event.button != null && event.button !== 0) || !draw) return
         const pt = toLocal(event)
         if (draw.mode === 'calibrate') {
             if (!draw.pointA) {
@@ -47,7 +49,7 @@ export default function EfsElevationOverlay({ zoom = 1 }) {
             return
         }
         if (draw.mode === 'region' || draw.mode === 'protected' || draw.mode === 'unprotected') {
-            event.currentTarget.setPointerCapture(event.pointerId)
+            event.currentTarget.setPointerCapture?.(event.pointerId)
             setDraft({ mode: draw.mode, elevationId: draw.elevationId, start: pt, current: pt })
         }
     }

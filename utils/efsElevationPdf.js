@@ -44,7 +44,7 @@ export function normaliseBox(p1, p2) {
     const y = Math.min(p1.y, p2.y)
     const width = Math.abs(p2.x - p1.x)
     const height = Math.abs(p2.y - p1.y)
-    if (width < 4 || height < 4) return null
+    if (!(width >= 4) || !(height >= 4)) return null
     return { x, y, width, height }
 }
 

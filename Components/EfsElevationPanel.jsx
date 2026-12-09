@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import useStore from '../store/useStore'
 import { assessElevationBays, bre135ElevationsFromWall, celsiusToKelvin } from '../utils/efsViewFactor'
 import {
@@ -92,8 +92,8 @@ export default function EfsElevationPanel() {
     const columnsByElev = useStore((s) => s.efsColumnsByElev)
     const endSpacingByElev = useStore((s) => s.efsEndSpacingByElev)
     const fireTempC = useStore((s) => s.efsFireTempC)
-    const fileRef = useRef(null)
     const [loading, setLoading] = useState(false)
+    const [uploadNote, setUploadNote] = useState(null)
 
     const wall = (convertedPoints || []).find((el) => el.comments === 'efsWall')
     const boundary = (convertedPoints || []).find((el) => el.comments === 'efsBoundary')
@@ -134,11 +134,14 @@ export default function EfsElevationPanel() {
     const viewingSheet = activePlan === 'elevation' ? sheets.find((sheet) => sheet.id === activeSheetId) : null
     const onSheet = viewingSheet ? elevationsOnSheet(elevations, viewingSheet.id) : []
 
-    const handleFiles = async (event) => {
-        const files = [...(event.target.files || [])]
-        event.target.value = ''
+    const ingestFiles = async (fileList) => {
+        const files = [...(fileList || [])].filter((file) => (
+            file && (/pdf$/i.test(file.type || '') || /\.pdf$/i.test(file.name || ''))
+        ))
         if (!files.length) return
         setLoading(true)
+        setUploadNote(null)
+        const pendingUploads = []
         try {
             for (const file of files) {
                 const buf = await file.arrayBuffer()
@@ -155,54 +158,69 @@ export default function EfsElevationPanel() {
                     floorNumber,
                     pdfData: rendered.pdfData,
                 })
-                if (st.projectId) {
-                    try {
-                        const saved = await saveProjectToServer(st.projectId, useStore.getState().buildSavePayload())
-                        const floor = (saved?.floors || []).find((f) => f.floor_number === floorNumber)
-                        if (floor?.id) {
-                            useStore.getState().setEfsElevationSheetFloorId(id, floor.id)
-                            await uploadFloorPdf(st.projectId, floor.id, file)
-                        }
-                    } catch (err) {
-                        console.warn('Failed to upload elevation PDF:', err)
-                    }
-                }
+                if (st.projectId) pendingUploads.push({ id, floorNumber, file, projectId: st.projectId })
             }
         } catch (err) {
             console.warn('Failed to read elevation PDF:', err)
-            alert('Could not read that elevation PDF.')
+            setUploadNote('Could not read that elevation PDF.')
         } finally {
             setLoading(false)
         }
+        // The sheet is already on screen. Uploading must not keep the button
+        // on "Loading…", which is what made a slow or failed save look idle.
+        for (const job of pendingUploads) {
+            try {
+                const saved = await saveProjectToServer(job.projectId, useStore.getState().buildSavePayload())
+                const floor = (saved?.floors || []).find((f) => f.floor_number === job.floorNumber)
+                if (floor?.id) {
+                    useStore.getState().setEfsElevationSheetFloorId(job.id, floor.id)
+                    await uploadFloorPdf(job.projectId, floor.id, job.file)
+                }
+            } catch (err) {
+                console.warn('Failed to upload elevation PDF:', err)
+                setUploadNote('The sheet is on this screen. The server copy did not upload.')
+            }
+        }
+    }
+
+    const handleFiles = async (event) => {
+        const files = event.target.files
+        event.target.value = ''
+        await ingestFiles(files)
+    }
+
+    const handleDrop = async (event) => {
+        event.preventDefault()
+        await ingestFiles(event.dataTransfer?.files)
     }
 
     const update = (id, patch) => useStore.getState().updateEfsDrawnElevation(id, patch)
 
     return (
-        <div className="rounded border border-slate-200 bg-white p-2 space-y-1.5">
+        <div
+            className="rounded border border-slate-200 bg-white p-2 space-y-1.5"
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={handleDrop}
+        >
             <div className="flex items-center justify-between gap-1">
                 <span className="font-semibold text-slate-800">Elevation PDFs</span>
-                <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => fileRef.current?.click()}
-                    className="rounded border border-slate-300 bg-white px-1.5 py-0.5 hover:bg-slate-100"
-                >
+                <label className={`rounded border border-slate-300 bg-white px-1.5 py-0.5 hover:bg-slate-100 ${loading ? 'pointer-events-none opacity-60' : 'cursor-pointer'}`}>
                     {loading ? 'Loading…' : '+ Add elevation PDF'}
-                </button>
+                    <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        multiple
+                        aria-label="Elevation PDF file"
+                        className="sr-only"
+                        disabled={loading}
+                        onChange={handleFiles}
+                    />
+                </label>
             </div>
-            <input
-                ref={fileRef}
-                type="file"
-                accept=".pdf,application/pdf"
-                multiple
-                aria-label="Elevation PDF file"
-                className="hidden"
-                onChange={handleFiles}
-            />
             <p className="text-[11px] text-slate-500 leading-snug">
-                One sheet can hold several elevations. Draw each facade, calibrate it with two points, then mark protected and unprotected areas.
+                One sheet can hold several elevations. Draw each facade, calibrate it with two points, then mark protected and unprotected areas. You can also drop a PDF here.
             </p>
+            {uploadNote && <p className="text-[11px] text-amber-700">{uploadNote}</p>}
             {sheets.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                     {sheets.map((sheet) => {
@@ -247,8 +265,12 @@ export default function EfsElevationPanel() {
                     {!pdfById[viewingSheet.id]?.pdfData && (
                         <p className="text-[11px] text-amber-700">Restoring the elevation sheet…</p>
                     )}
-                    {onSheet.length === 0 && (
-                        <p className="text-[11px] text-slate-500">Drag a box around each elevation on the sheet. A sheet can hold one or several.</p>
+                    {(onSheet.length === 0 || draw?.mode === 'region') && (
+                        <p className="text-[11px] text-slate-500">
+                            {onSheet.length === 0
+                                ? 'Drag a box around each elevation on the sheet. A sheet can hold one or several.'
+                                : 'Drag another box for the next elevation. The draw tool stays on.'}
+                        </p>
                     )}
                     {onSheet.map((elevation) => {
                         const selected = elevation.id === activeElevationId

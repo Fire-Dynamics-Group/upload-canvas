@@ -540,11 +540,19 @@ const useStore = create(persist((set, get) => {
             efsActiveElevationSheetId: id,
             efsActivePlan: 'elevation',
         })),
-        addEfsDrawnElevation: (elevation) => set((state) => ({
-            efsElevations: [...(state.efsElevations || []), elevation],
-            efsActiveDrawnElevationId: elevation.id,
-            efsElevationDraw: null,
-        })),
+        addEfsDrawnElevation: (elevation) => set((state) => {
+            const mode = state.efsElevationDraw?.mode
+            const keepDrawing = mode === 'region' || mode === 'protected' || mode === 'unprotected'
+            return {
+                efsElevations: [...(state.efsElevations || []), elevation],
+                efsActiveDrawnElevationId: elevation.id,
+                // Stay armed so the next drag adds another facade. Clearing the
+                // tool here made every drag after the first one do nothing.
+                efsElevationDraw: keepDrawing
+                    ? { mode, elevationId: mode === 'region' ? undefined : state.efsElevationDraw.elevationId }
+                    : null,
+            }
+        }),
         updateEfsDrawnElevation: (id, patch) => set((state) => ({
             efsElevations: (state.efsElevations || []).map((e) => (e.id === id ? { ...e, ...patch } : e)),
         })),
