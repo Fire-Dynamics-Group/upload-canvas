@@ -8,6 +8,7 @@ import { assessCanvasElevation, endOptions } from '../utils/efsCanvasBays'
 import { renderPdfToImageData } from '../utils/renderPdfToImageData'
 import { clearGaPdfFromIndexedDB, loadGaPdfFromIndexedDB, saveGaPdfToIndexedDB } from '../utils/pdfStorage'
 import { saveProjectToServer, uploadFloorPdf } from './ApiCalls'
+import EfsElevationPanel from './EfsElevationPanel'
 
 const drawingTools = [
     { tool: 'selection', comment: '', label: 'Select', hint: 'Select and edit drawing points', icon: 'M5 3l14 10-7 1-3 7z' },
@@ -319,6 +320,7 @@ export default function EfsWorkspaceTools({ onChangeMode }) {
                             </div>
                         )
                     })()}
+                    <EfsElevationPanel />
                 </div>
                 <div className="space-y-1 mt-2.5">
                     {drawingTools.map(item => {

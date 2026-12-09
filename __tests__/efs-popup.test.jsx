@@ -28,6 +28,8 @@ describe('EfsPopup — whole-elevation required boundary distance', () => {
             efsProtectedByElev: {},
             efsEndSpacingByElev: {},
             efsRegionConfig: {},
+            efsElevations: [],
+            efsElevationSheets: [],
             efsActiveElevation: 0,
         })
     })
@@ -141,6 +143,8 @@ describe('EfsPopup — BRE 135 enclosing-rectangle tab', () => {
             efsCalcDone: false,
             efsHeight: 18,
             efsFireTempC: 1040,
+            efsElevations: [],
+            efsElevationSheets: [],
         })
     })
 
@@ -177,6 +181,35 @@ describe('EfsPopup — BRE 135 enclosing-rectangle tab', () => {
         expect(elevationsArg[1].boundary_distance).toBeCloseTo(10)
         expect(isCommercialArg).toBe(true)
         expect(await screen.findByText('22.5%')).toBeTruthy()
+    })
+
+    it('posts each unprotected rectangle from an elevation PDF, not the whole facade', async () => {
+        useStore.setState({
+            efsElevations: [{
+                id: 'north',
+                sheetId: 'sheet-1',
+                name: 'North',
+                box: { x: 0, y: 0, width: 300, height: 200 },
+                scale: { pxPerMetre: 10, metres: 10, pixels: 100, a: { x: 0, y: 0 }, b: { x: 100, y: 0 } },
+                linkedFaceIndex: null,
+                boundaryDistance: 5,
+                areas: [{ id: 'p', kind: 'protected', box: { x: 0, y: 0, width: 100, height: 200 } }],
+            }],
+        })
+        calculateEfs.mockResolvedValue({ elevations: [] })
+        render(<EfsPopup onClose={() => {}} />)
+        fireEvent.click(screen.getByText('Enclosing rectangle (BRE 135)'))
+        fireEvent.click(screen.getByText('Calc'))
+        await waitFor(() => expect(calculateEfs).toHaveBeenCalled())
+        const [posted] = calculateEfs.mock.calls.at(-1)
+        expect(posted).toHaveLength(1)
+        expect(posted[0].width).toBeCloseTo(20)
+        expect(posted[0].height).toBeCloseTo(20)
+        expect(posted[0].start).toBeCloseTo(10)
+        expect(posted[0].end).toBeCloseTo(30)
+        expect(posted[0].base).toBeCloseTo(0)
+        expect(posted[0].top).toBeCloseTo(20)
+        expect(posted[0].boundary_distance).toBeCloseTo(5)
     })
 
     it('shows guidance when no wall has been drawn', () => {

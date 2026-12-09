@@ -11,6 +11,7 @@ import {
     pointToPolylineDistance,
     bre135ElevationsFromWall,
 } from '../utils/efsViewFactor'
+import { mapElevationsToCalc } from '../utils/efsElevationPdf'
 import { calculateEfs, downloadEfsReport } from './ApiCalls'
 
 // EFS (External Fire Spread) inputs + result popup. Two methods live behind
@@ -80,12 +81,41 @@ const EfsPopup = ({ onClose, docked = false }) => {
     // (splitIntoElevations); each carries its width and a boundary distance
     // seeded from the closest approach to the drawn boundary (editable). Height,
     // suppression and building type are global to the BRE 135 run.
+    const drawnElevations = useStore((state) => state.efsElevations) || []
+    const pdfElevationInputs = useMemo(() => {
+        const w = (convertedPoints || []).find((el) => el.comments === 'efsWall')
+        const b = (convertedPoints || []).find((el) => el.comments === 'efsBoundary')
+        return mapElevationsToCalc(drawnElevations, {
+            wallPoints: w?.finalPoints || [],
+            boundaryPoints: b?.finalPoints || [],
+            hasSuppression: false,
+            columnSpacing: Number(columnSpacing) || 8,
+            columnsByElev,
+            endSpacingByElev,
+        })
+    }, [drawnElevations, convertedPoints, columnSpacing, columnsByElev, endSpacingByElev])
+    const usingPdfElevations = pdfElevationInputs.length > 0
     const derivedElevations = useMemo(() => {
+        if (usingPdfElevations) {
+            return pdfElevationInputs.map((row, i) => ({
+                id: row.id,
+                fromPdf: true,
+                name: row.name,
+                elevationNumber: i + 1,
+                index: i + 1,
+                width: row.width,
+                height: row.height,
+                boundaryDistance: row.boundary_distance,
+                unprotectedAreaM2: row.unprotectedAreaM2,
+                protectedAreaM2: row.protectedAreaM2,
+                brePayloads: row.brePayloads,
+            }))
+        }
         const w = (convertedPoints || []).find((el) => el.comments === 'efsWall')
         const b = (convertedPoints || []).find((el) => el.comments === 'efsBoundary')
         if (!w || !w.finalPoints) return []
         return bre135ElevationsFromWall(w.finalPoints, b ? b.finalPoints : [])
-    }, [convertedPoints])
+    }, [usingPdfElevations, pdfElevationInputs, convertedPoints])
 
     const [isCommercial, setIsCommercial] = useState(true)
     const [breHeight, setBreHeight] = useState(18)
@@ -322,14 +352,27 @@ const EfsPopup = ({ onClose, docked = false }) => {
     }
 
     const buildBrePayload = () => {
-        const payload = derivedElevations.map((e, i) => {
+        const payload = derivedElevations.flatMap((e, i) => {
             const raw = (bdInputs[i] ?? '').trim()
-            return {
-                boundary_distance: raw === '' ? NaN : Number(raw),
-                width: e.width,
-                height: Number(breHeight),
-                has_suppression: breSuppression,
+            const boundary_distance = raw === '' ? NaN : Number(raw)
+            if (e.fromPdf && Array.isArray(e.brePayloads) && e.brePayloads.length) {
+                return e.brePayloads.map((piece) => ({
+                    boundary_distance,
+                    width: piece.width,
+                    height: piece.height,
+                    has_suppression: breSuppression,
+                    start: piece.start,
+                    end: piece.end,
+                    base: piece.base,
+                    top: piece.top,
+                }))
             }
+            return [{
+                boundary_distance,
+                width: e.width,
+                height: e.fromPdf ? e.height : Number(breHeight),
+                has_suppression: breSuppression,
+            }]
         })
         const bad =
             payload.length === 0 ||
@@ -693,6 +736,16 @@ const EfsPopup = ({ onClose, docked = false }) => {
                                     : 'Some bays cannot be fully assessed. Extend or adjust the boundary to assess them.'}
                             </p>
                         )}
+                        {result.rows.some((r) => r.protected && r.sidewaysSpill > 0) && (
+                            <p className="text-sm mt-1 text-gray-700">
+                                Fully protected bays stay marked pass. Sideways spill from the remaining facade is still calculated:
+                                {' '}
+                                {result.rows.filter((r) => r.protected && r.sidewaysSpill > 0).map((r) => (
+                                    `bay ${r.bay} ${r.sidewaysSpill.toFixed(2)} m`
+                                )).join(', ')}
+                                .
+                            </p>
+                        )}
                         <div className="overflow-x-auto mt-3">
                             <table className="text-xs border-collapse whitespace-nowrap">
                                 <thead>
@@ -786,7 +839,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
 
                         {derivedElevations.length === 0 ? (
                             <p className="text-sm text-gray-600 mb-3">
-                                Draw a wall polyline first — its corners define the elevations.
+                                Draw a wall polyline first — its corners define the elevations. Or upload an elevation PDF and calibrate each facade.
                             </p>
                         ) : (
                             <div className="overflow-x-auto">
@@ -795,14 +848,20 @@ const EfsPopup = ({ onClose, docked = false }) => {
                                         <tr className="text-left border-b">
                                             <th className="py-1 pr-2">Elevation</th>
                                             <th className="py-1 pr-2">Width (m)</th>
+                                            {usingPdfElevations && <th className="py-1 pr-2">Height (m)</th>}
+                                            {usingPdfElevations && <th className="py-1 pr-2">Unprotected (m²)</th>}
+                                            {usingPdfElevations && <th className="py-1 pr-2">Protected (m²)</th>}
                                             <th className="py-1 pr-2">Boundary dist (m)</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {derivedElevations.map((e, idx) => (
                                             <tr key={idx} className="border-b">
-                                                <td className="py-1 pr-2">{idx + 1}</td>
+                                                <td className="py-1 pr-2">{e.fromPdf ? e.name : idx + 1}</td>
                                                 <td className="py-1 pr-2">{e.width.toFixed(1)}</td>
+                                                {e.fromPdf && <td className="py-1 pr-2">{e.height.toFixed(1)}</td>}
+                                                {e.fromPdf && <td className="py-1 pr-2">{e.unprotectedAreaM2.toFixed(1)}</td>}
+                                                {e.fromPdf && <td className="py-1 pr-2">{e.protectedAreaM2.toFixed(1)}</td>}
                                                 <td className="py-1 pr-2">
                                                     <input
                                                         type="number"
@@ -825,6 +884,9 @@ const EfsPopup = ({ onClose, docked = false }) => {
                             Boundary distance defaults to the closest approach of each elevation to
                             the drawn boundary line — edit to override. Where the building is
                             sprinklered the boundary distance is doubled before the BRE 135 lookup.
+                            {usingPdfElevations && (
+                                ' Elevation PDFs send one row per unprotected rectangle. The /efs/calculate service only reads boundary distance, width, height and suppression; it ignores where on the facade that rectangle sits.'
+                            )}
                         </p>
 
                         {breError && <p className="text-red-600 text-sm mb-2">{breError}</p>}

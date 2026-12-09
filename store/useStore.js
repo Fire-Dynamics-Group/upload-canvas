@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import {findOriginPixels, returnFinalCoordinates} from '../utils/pointManipulation'
-import { clearPdfFromIndexedDB } from '../utils/pdfStorage'
+import { clearElevationPdfFromIndexedDB, clearPdfFromIndexedDB } from '../utils/pdfStorage'
 import { defaultDoorTimings } from './defaultDoorTimings'
 import { isDbBacked, MODE_PERSISTENCE, PERSIST_VERSION, migratePersistedState, mergePersistedState, partializeState } from './persistenceModes'
 import { fdsElementSignature } from '../utils/fdsSignature'
@@ -113,6 +113,15 @@ const useStore = create(persist((set, get) => {
         efsGaAlignment: null, // { siteA, siteB, gaA, gaB, scale, angle }
         efsGaAlignStep: null, // null | { phase: 'site' | 'ga', step: 1 | 2, mode?: 'siteToGa' | 'gaToSite', siteA?, siteB?, gaA?, gaB? }
         efsGaDraftWall: null, // null | { points } wall drawn on unaligned GA before GA->Site align
+        // Elevation PDF sheets (metadata only; rendered pixels live in efsElevationPdfById
+        // and IndexedDB, same split as the GA plan). Elevations are named facade
+        // regions on a sheet, each with its own 2-point scale and tagged areas.
+        efsElevationSheets: [],
+        efsElevationPdfById: {},
+        efsElevations: [],
+        efsActiveElevationSheetId: null,
+        efsActiveDrawnElevationId: null,
+        efsElevationDraw: null, // { mode: 'region'|'calibrate'|'protected'|'unprotected', elevationId?, step?, pointA? }
         // Per-region vertical band (issue #11), keyed by the drawn region
         // element's id: { base, top } in metres (default 0..elevation height).
         efsRegionConfig: {},
@@ -462,7 +471,7 @@ const useStore = create(persist((set, get) => {
             efsSelectedColumns: sel,
         })),
         setEfsActivePlan: (plan) => set(() => ({
-            efsActivePlan: plan === 'ga' ? 'ga' : 'site',
+            efsActivePlan: plan === 'ga' || plan === 'elevation' ? plan : 'site',
         })),
         setEfsGaPlan: (gaPlan) => set(() => ({
             efsGaPlan: gaPlan,
@@ -488,6 +497,76 @@ const useStore = create(persist((set, get) => {
             efsGaAlignStep: null,
             efsGaDraftWall: null,
         })),
+        addEfsElevationSheet: (sheet) => set((state) => ({
+            efsElevationSheets: [...(state.efsElevationSheets || []), {
+                id: sheet.id,
+                fileName: sheet.fileName,
+                width: sheet.width,
+                height: sheet.height,
+                floorNumber: sheet.floorNumber,
+                floorId: sheet.floorId ?? null,
+            }],
+            efsElevationPdfById: {
+                ...(state.efsElevationPdfById || {}),
+                [sheet.id]: { pdfData: sheet.pdfData, width: sheet.width, height: sheet.height },
+            },
+            efsActiveElevationSheetId: sheet.id,
+            efsActivePlan: 'elevation',
+            efsElevationDraw: { mode: 'region' },
+        })),
+        setEfsElevationSheetFloorId: (id, floorId) => set((state) => ({
+            efsElevationSheets: (state.efsElevationSheets || []).map((sheet) => (
+                sheet.id === id ? { ...sheet, floorId } : sheet
+            )),
+        })),
+        setEfsElevationPdf: (id, pdf) => set((state) => ({
+            efsElevationPdfById: { ...(state.efsElevationPdfById || {}), [id]: pdf },
+        })),
+        removeEfsElevationSheet: (id) => set((state) => {
+            const nextPdf = { ...(state.efsElevationPdfById || {}) }
+            delete nextPdf[id]
+            const remaining = (state.efsElevationSheets || []).filter((sheet) => sheet.id !== id)
+            const activeGone = state.efsActiveElevationSheetId === id
+            return {
+                efsElevationSheets: remaining,
+                efsElevationPdfById: nextPdf,
+                efsElevations: (state.efsElevations || []).filter((e) => e.sheetId !== id),
+                efsActiveElevationSheetId: activeGone ? (remaining[0]?.id ?? null) : state.efsActiveElevationSheetId,
+                efsActivePlan: activeGone && !remaining.length ? 'site' : state.efsActivePlan,
+                efsElevationDraw: null,
+            }
+        }),
+        setEfsActiveElevationSheet: (id) => set(() => ({
+            efsActiveElevationSheetId: id,
+            efsActivePlan: 'elevation',
+        })),
+        addEfsDrawnElevation: (elevation) => set((state) => {
+            const mode = state.efsElevationDraw?.mode
+            const keepDrawing = mode === 'region' || mode === 'protected' || mode === 'unprotected'
+            return {
+                efsElevations: [...(state.efsElevations || []), elevation],
+                efsActiveDrawnElevationId: elevation.id,
+                // Stay armed so the next drag adds another facade. Clearing the
+                // tool here made every drag after the first one do nothing.
+                efsElevationDraw: keepDrawing
+                    ? { mode, elevationId: mode === 'region' ? undefined : state.efsElevationDraw.elevationId }
+                    : null,
+            }
+        }),
+        updateEfsDrawnElevation: (id, patch) => set((state) => ({
+            efsElevations: (state.efsElevations || []).map((e) => (e.id === id ? { ...e, ...patch } : e)),
+        })),
+        removeEfsDrawnElevation: (id) => set((state) => ({
+            efsElevations: (state.efsElevations || []).filter((e) => e.id !== id),
+            efsActiveDrawnElevationId: state.efsActiveDrawnElevationId === id ? null : state.efsActiveDrawnElevationId,
+        })),
+        addEfsElevationArea: (elevationId, area) => set((state) => ({
+            efsElevations: (state.efsElevations || []).map((e) => (
+                e.id === elevationId ? { ...e, areas: [...(e.areas || []), area] } : e
+            )),
+        })),
+        setEfsActiveDrawnElevation: (id) => set(() => ({ efsActiveDrawnElevationId: id })),
+        setEfsElevationDraw: (draw) => set(() => ({ efsElevationDraw: draw })),
         setEfsColumnSubMode: (mode) => set(() => ({
             efsColumnSubMode: mode === 'multi' ? 'multi' : 'single',
         })),
@@ -775,6 +854,10 @@ const useStore = create(persist((set, get) => {
         resetProject: () => {
             localStorage.removeItem('upload-canvas-fds')
             clearPdfFromIndexedDB()
+            const previous = get()
+            for (const sheet of previous.efsElevationSheets || []) {
+                clearElevationPdfFromIndexedDB(sheet.id, previous.projectId)
+            }
             set(() => ({
                 projectId: null,
                 floorId: null,
@@ -811,6 +894,12 @@ const useStore = create(persist((set, get) => {
                 efsGaAlignment: null,
                 efsGaAlignStep: null,
                 efsGaDraftWall: null,
+                efsElevationSheets: [],
+                efsElevationPdfById: {},
+                efsElevations: [],
+                efsActiveElevationSheetId: null,
+                efsActiveDrawnElevationId: null,
+                efsElevationDraw: null,
                 efsRegionConfig: {},
         // EFS report-image display options (canvas overlay visibility & line widths).
         efsShowScaleGrid: true,
