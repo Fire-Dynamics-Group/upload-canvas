@@ -33,6 +33,22 @@ import { calculateEfs, downloadEfsReport } from './ApiCalls'
 //      distance (seeded from the drawing), a global height + suppression toggle
 //      and a commercial/residential toggle, and we POST to /efs/calculate.
 // See utils/efsViewFactor.js.
+
+// Pixel geometry does not land on exact metres. A few millionths of a metre
+// is enough to step BRE's 3 m table (ceil), so the posted metres are rounded
+// to 0.1 mm.
+function metres(value) {
+    return Math.round(Number(value) * 10000) / 10000
+}
+
+// A single unprotected rectangle that spans the facade is the legacy
+// width × height elevation, not a regions list.
+function pieceCoversFacade(piece, width, height) {
+    if (!piece) return false
+    const near = (a, b) => Math.abs(Number(a) - Number(b)) < 1e-6
+    return near(piece.start, 0) && near(piece.end, width) && near(piece.base, 0) && near(piece.top, height)
+}
+
 const EfsPopup = ({ onClose, docked = false }) => {
     const convertedPoints = useStore((state) => state.convertedPoints)
 
@@ -351,28 +367,34 @@ const EfsPopup = ({ onClose, docked = false }) => {
         setBdInputs((rows) => rows.map((r, i) => (i === idx ? value : r)))
     }
 
+    // One elevation per facade for both /efs/calculate and /efs/report.
     const buildBrePayload = () => {
-        const payload = derivedElevations.flatMap((e, i) => {
+        const payload = derivedElevations.map((e, i) => {
             const raw = (bdInputs[i] ?? '').trim()
             const boundary_distance = raw === '' ? NaN : Number(raw)
-            if (e.fromPdf && Array.isArray(e.brePayloads) && e.brePayloads.length) {
-                return e.brePayloads.map((piece) => ({
-                    boundary_distance,
-                    width: piece.width,
-                    height: piece.height,
-                    has_suppression: breSuppression,
-                    start: piece.start,
-                    end: piece.end,
-                    base: piece.base,
-                    top: piece.top,
+            const width = e.width
+            const height = e.fromPdf ? e.height : Number(breHeight)
+            const elevation = {
+                boundary_distance: metres(boundary_distance),
+                width: metres(width),
+                height: metres(height),
+                has_suppression: breSuppression,
+            }
+            const pieces = e.fromPdf && Array.isArray(e.brePayloads) ? e.brePayloads : []
+            // No separate unprotected pieces: the facade itself is the enclosing
+            // rectangle. Omit regions so calculate keeps the legacy width × height body.
+            const wholeFacade = pieces.length === 1 && pieceCoversFacade(pieces[0], width, height)
+            if (pieces.length > 0 && !wholeFacade) {
+                elevation.regions = pieces.map((piece) => ({
+                    start: metres(piece.start),
+                    end: metres(piece.end),
+                    base: metres(piece.base),
+                    top: metres(piece.top),
+                    width: metres(piece.width),
+                    height: metres(piece.height),
                 }))
             }
-            return [{
-                boundary_distance,
-                width: e.width,
-                height: e.fromPdf ? e.height : Number(breHeight),
-                has_suppression: breSuppression,
-            }]
+            return elevation
         })
         const bad =
             payload.length === 0 ||
@@ -885,7 +907,7 @@ const EfsPopup = ({ onClose, docked = false }) => {
                             the drawn boundary line — edit to override. Where the building is
                             sprinklered the boundary distance is doubled before the BRE 135 lookup.
                             {usingPdfElevations && (
-                                ' Elevation PDFs send one row per unprotected rectangle. The /efs/calculate service only reads boundary distance, width, height and suppression; it ignores where on the facade that rectangle sits.'
+                                ' Each facade is one elevation. Unprotected rectangles are sent as regions with start, end, base and top. The enclosing rectangle is their bounding box and the actual area is their union.'
                             )}
                         </p>
 

@@ -539,7 +539,9 @@ export const downloadReliabilityCharts = (charts, seed = null) => {
 
 // --- External Fire Spread (BRE 135 enclosing-rectangle) API ---
 // Ported app lives in backendForNextApp (routers/efs.py, services/efs_calculator.py).
-// `elevations` is an array of { boundary_distance, height, width, has_suppression }.
+// `elevations` is one object per facade: { boundary_distance, height, width, has_suppression }
+// and, when the facade has unprotected pieces, `regions` of { start, end, base, top }.
+// POST /efs/calculate and POST /efs/report take that same body. The report response is still EFS_Report.docx.
 export const calculateEfs = async (elevations, isCommercial = true) => {
     const resp = await authedFetch(`${API_BASE}/efs/calculate`, {
         method: 'POST',
