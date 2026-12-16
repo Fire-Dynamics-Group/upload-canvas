@@ -4,14 +4,30 @@ import MacsRunDetail from './MacsRunDetail'
 import {
     getMacsBatchSummary,
     downloadMacsBatchCharts,
-    downloadStructuralFireReport,
 } from '../ApiCalls'
+
+function formatUfMax(uf) {
+    const val = Number(uf)
+    if (!Number.isFinite(val)) return ''
+    const fixed2 = val.toFixed(2)
+    if (val < 1 && fixed2 === '1.00') {
+        for (let d = 3; d <= 10; d++) {
+            const s = val.toFixed(d)
+            if (Number(s) < 1) {
+                return `${fixed2} (${s})`
+            }
+        }
+        return `${fixed2} (${val})`
+    }
+    return fixed2
+}
 
 export default function MacsBatchOverview({
     projectId = null,
     batch = null,
     selectedRun = null,
     onApplyToTimeEq = null,
+    onGoToReport = null,
     onBack = null,
 }) {
     // Effective batch ID
@@ -26,7 +42,6 @@ export default function MacsBatchOverview({
     const [customName, setCustomName] = useState('')
     const [activeModalChart, setActiveModalChart] = useState(null)
     const [activeSampleRun, setActiveSampleRun] = useState(null)
-    const [isDownloadingReport, setIsDownloadingReport] = useState(false)
 
     // Sync batch from props when updated
     useEffect(() => {
@@ -79,21 +94,6 @@ export default function MacsBatchOverview({
             : totalRuns > 0
                 ? Number(((passCount / totalRuns) * 100).toFixed(2))
                 : null
-
-    const handleDownloadReport = async () => {
-        if (!projectId) {
-            alert('Please select or create a project first.')
-            return
-        }
-        setIsDownloadingReport(true)
-        try {
-            await downloadStructuralFireReport(projectId, activeBatch.name || 'Structural_Fire_Assessment')
-        } catch (err) {
-            alert(`Failed to download report: ${err.message}`)
-        } finally {
-            setIsDownloadingReport(false)
-        }
-    }
 
     if (isLoadingBatch && !batchData && !batch) {
         return (
@@ -201,15 +201,16 @@ export default function MacsBatchOverview({
 
                 {/* Right Top Actions */}
                 <div className="flex flex-wrap items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={handleDownloadReport}
-                        disabled={isDownloadingReport}
-                        className="rounded-md bg-slate-200 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-300 disabled:opacity-50 flex items-center gap-1.5"
-                    >
-                        <span>📄</span>
-                        <span>{isDownloadingReport ? 'Downloading…' : 'Download report (.docx)'}</span>
-                    </button>
+                    {onGoToReport && (
+                        <button
+                            type="button"
+                            onClick={onGoToReport}
+                            className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 flex items-center gap-1.5 shadow-2xs transition-colors"
+                        >
+                            <span>📄</span>
+                            <span>Create Report →</span>
+                        </button>
+                    )}
 
                     {onApplyToTimeEq && selectedRun && (
                         <button
@@ -288,7 +289,7 @@ export default function MacsBatchOverview({
                                         <p className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
                                             {sr.qf != null ? `Fire load: ${Number(sr.qf).toFixed(0)} MJ/m² · ` : ''}
                                             {sr.window_percent != null ? `Glazing: ${Number(sr.window_percent).toFixed(1)}% · ` : ''}
-                                            {sr.uf_max != null ? `UF max: ${Number(sr.uf_max).toFixed(2)}` : ''}
+                                            {sr.uf_max != null ? `UF max: ${formatUfMax(sr.uf_max)}` : ''}
                                         </p>
                                     </div>
                                     <button
