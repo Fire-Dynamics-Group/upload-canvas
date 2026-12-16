@@ -65,4 +65,39 @@ describe('MacsBatchOverview sample runs', () => {
         fireEvent.click(screen.getByRole('button', { name: /Close/i }))
         expect(screen.queryByRole('dialog')).toBeNull()
     })
+
+    it('shows extra digits in brackets when uf_max is below 1 but rounds to 1.00', () => {
+        const batch = {
+            batch_id: 'batch-uf',
+            name: 'UF Rounding Batch',
+            run_count: 100,
+            pass_count: 99,
+            fail_count: 1,
+            error_count: 0,
+            reliability_percent: 99.0,
+            sample_runs: [
+                {
+                    run_id: 1,
+                    run_number: 1,
+                    total_runs: 100,
+                    qf: 500,
+                    window_percent: 50.0,
+                    uf_max: 0.9980698,
+                },
+                {
+                    run_id: 2,
+                    run_number: 2,
+                    total_runs: 100,
+                    qf: 510,
+                    window_percent: 50.0,
+                    uf_max: 0.9996,
+                },
+            ],
+        }
+
+        render(<MacsBatchOverview projectId="proj-1" batch={batch} />)
+
+        expect(screen.getByText(/UF max: 1\.00 \(0\.998\)/)).toBeTruthy()
+        expect(screen.getByText(/UF max: 1\.00 \(0\.9996\)/)).toBeTruthy()
+    })
 })
