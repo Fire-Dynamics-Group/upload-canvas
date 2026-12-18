@@ -8,7 +8,7 @@ import { runFsaPathfinding } from '../utils/fsaPathfinding'
 import SidePanel from './SidePanel'
 
 /**
- * Text input that uses local state while typing, only syncing to store on blur.
+ * Text input that uses local state while typing, only syncing to store on blur (or Enter).
  * Defined OUTSIDE FDSInputsPopup to avoid remount on every parent render.
  */
 // @ts-ignore
@@ -25,7 +25,81 @@ const BlurInput = ({ value, onChange, className = '', ...props }) => {
             className={className}
             value={local}
             onChange={(e: any) => setLocal(e.target.value)}
+            onKeyDown={(e: any) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                props.onKeyDown?.(e)
+            }}
             onBlur={() => onChange(local)}
+        />
+    )
+}
+
+/**
+ * Numeric input that keeps raw string state while typing (allowing empty, '-', '0.', etc.)
+ * and parses/commits on blur (or Enter). Defined OUTSIDE FDSInputsPopup to avoid remounting.
+ */
+// @ts-ignore
+const NumberInput = ({
+    value,
+    onChange,
+    nullable = false,
+    min,
+    max,
+    className = '',
+    ...props
+}: {
+    value: any,
+    onChange: (val: any) => void,
+    nullable?: boolean,
+    min?: number,
+    max?: number,
+    className?: string,
+    [key: string]: any,
+}) => {
+    const [local, setLocal] = useState(value === null || value === undefined ? '' : String(value))
+    const prev = useRef(value)
+    const formatted = value === null || value === undefined ? '' : String(value)
+    if (prev.current !== value && formatted !== local) {
+        setLocal(formatted)
+    }
+    prev.current = value
+
+    const commit = () => {
+        const trimmed = local.trim()
+        if (trimmed === '') {
+            if (nullable) {
+                setLocal('')
+                if (value !== null) onChange(null)
+            } else {
+                setLocal(formatted)
+            }
+            return
+        }
+        const parsed = Number(trimmed)
+        if (!Number.isFinite(parsed)) {
+            setLocal(formatted)
+            return
+        }
+        let next = parsed
+        if (min !== undefined) next = Math.max(min, next)
+        if (max !== undefined) next = Math.min(max, next)
+        setLocal(String(next))
+        if (next !== value) onChange(next)
+    }
+
+    return (
+        <input
+            type="text"
+            inputMode="decimal"
+            {...props}
+            className={className}
+            value={local}
+            onChange={(e: any) => setLocal(e.target.value)}
+            onKeyDown={(e: any) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                props.onKeyDown?.(e)
+            }}
+            onBlur={commit}
         />
     )
 }
@@ -199,8 +273,9 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         return () => el.removeEventListener('scroll', onScroll)
     })
 
-    const TabButton = ({ tab, label }: { tab: TabType, label: string }) => (
+    const renderTabButton = (tab: TabType, label: string) => (
         <button
+            key={tab}
             className={`px-4 py-2 ${activeTab === tab
                 ? 'bg-blue-500 text-white'
                 : 'bg-gray-200 text-gray-700'} rounded-t-lg mr-2`}
@@ -210,11 +285,11 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         </button>
     )
 
-    const handleTimingChange = (key: string, value: string) => {
-        setDoorOpenings({ ...doorOpenings, [key]: Number(value) })
+    const handleTimingChange = (key: string, value: number) => {
+        setDoorOpenings({ ...doorOpenings, [key]: value })
     }
 
-    const GeneralInputs = () => (
+    const renderGeneralInputs = () => (
         <>
             <h2 className="text-lg font-bold mb-2">Enter Fire Floor Height (m):</h2>
             <input
@@ -300,12 +375,12 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
             {aovMode === "timed" && (
                 <>
                     <h2 className="text-lg font-bold mb-2">AOV Activation Time (s):</h2>
-                    <input
-                        type="number"
+                    <NumberInput
+                        nullable
                         className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
-                        value={aovActivationTime ?? ""}
+                        value={aovActivationTime}
                         placeholder="e.g. 40"
-                        onChange={(e) => setAovActivationTime(e.target.value ? parseFloat(e.target.value) : null)}
+                        onChange={(v: number | null) => setAovActivationTime(v)}
                     />
                 </>
             )}
@@ -332,7 +407,7 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
     const [fireMW, setFireMW] = useState(fireHRR / 1000)
     const [targetHRRPUA, setTargetHRRPUA] = useState(445)
 
-    const FireInputs = () => (
+    const renderFireInputs = () => (
         <>
             <div className="flex gap-4 mb-4">
                 {[
@@ -377,23 +452,20 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                 ))}
             </select>
             {customHRR && (
-                <input
-                    type="number"
+                <NumberInput
                     className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                     value={fireHRR}
                     placeholder="Enter HRR in kW"
-                    onChange={(e) => setFireHRR(Number(e.target.value))}
+                    onChange={(v: number) => setFireHRR(v)}
                 />
             )}
 
             <h2 className="text-lg font-bold mb-2">Fire Dimension (m)</h2>
             <p className="text-sm text-gray-500 mb-1">Square fire footprint side length. Area: {(fireDimension * fireDimension).toFixed(2)} m²</p>
-            <input
-                type="number"
-                step="0.1"
+            <NumberInput
                 className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                 value={fireDimension}
-                onChange={(e) => setFireDimension(Number(e.target.value))}
+                onChange={(v: number) => setFireDimension(v)}
             />
 
             <p className="text-sm text-gray-500 mb-1">HRRPUA: {(fireHRR / (fireDimension * fireDimension)).toFixed(1)} kW/m²</p>
@@ -401,14 +473,11 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
             ) : (
             <>
             <h2 className="text-lg font-bold mb-2">Total HRR (MW)</h2>
-            <input
-                type="number"
-                step="0.1"
+            <NumberInput
                 className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                 value={fireMW}
                 placeholder="e.g. 2.5"
-                onChange={(e) => {
-                    const mw = Number(e.target.value)
+                onChange={(mw: number) => {
                     setFireMW(mw)
                     const hrrKW = mw * 1000
                     setFireHRR(hrrKW)
@@ -419,14 +488,11 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
             />
 
             <h2 className="text-lg font-bold mb-2">Target HRRPUA (kW/m²)</h2>
-            <input
-                type="number"
-                step="1"
+            <NumberInput
                 className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                 value={targetHRRPUA}
                 placeholder="e.g. 445"
-                onChange={(e) => {
-                    const hrrpua = Number(e.target.value)
+                onChange={(hrrpua: number) => {
                     setTargetHRRPUA(hrrpua)
                     if (hrrpua > 0) {
                         setFireDimension(parseFloat(Math.sqrt(fireHRR / hrrpua).toFixed(2)))
@@ -440,21 +506,17 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
             )}
 
             <h2 className="text-lg font-bold mb-2">Fire Height Above Floor (m)</h2>
-            <input
-                type="number"
-                step="0.1"
+            <NumberInput
                 className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                 value={fireHeightAboveFloor}
-                onChange={(e) => setFireHeightAboveFloor(Number(e.target.value))}
+                onChange={(v: number) => setFireHeightAboveFloor(v)}
             />
 
             <h2 className="text-lg font-bold mb-2">Fire Base Height (m)</h2>
-            <input
-                type="number"
-                step="0.1"
+            <NumberInput
                 className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                 value={fireBase}
-                onChange={(e) => setFireBase(Number(e.target.value))}
+                onChange={(v: number) => setFireBase(v)}
             />
 
             <h2 className="text-lg font-bold mb-2">Fire Type</h2>
@@ -491,13 +553,12 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                     {fireGrowthRate === "custom" && (
                         <>
                             <h2 className="text-lg font-bold mb-2">Custom Alpha (kW/s²)</h2>
-                            <input
-                                type="number"
-                                step="0.001"
+                            <NumberInput
+                                nullable
                                 className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
-                                value={fireCustomAlpha ?? ""}
+                                value={fireCustomAlpha}
                                 placeholder="e.g. 0.01172"
-                                onChange={(e) => setFireCustomAlpha(e.target.value ? parseFloat(e.target.value) : null)}
+                                onChange={(v: number | null) => setFireCustomAlpha(v)}
                             />
                         </>
                     )}
@@ -513,7 +574,7 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         </>
     )
 
-    const ScenarioInputs = () => (
+    const renderScenarioInputs = () => (
         <>
             <label className="flex items-center gap-2 mb-4 cursor-pointer">
                 <input
@@ -546,29 +607,27 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
             )}
 
             <h2 className="text-lg font-bold mb-2">Simulation End Time (s):</h2>
-            <input
-                type="number"
+            <NumberInput
                 className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                 value={simEndTime}
-                onChange={(e) => setSimEndTime(Number(e.target.value))}
+                onChange={(v: number) => setSimEndTime(v)}
             />
         </>
     )
 
-    const TimingInput = ({ label, timingKey }: { label: string, timingKey: string }) => (
-        <div className="flex items-center gap-2 mb-2">
+    const renderTimingInput = (label: string, timingKey: string) => (
+        <div key={timingKey} className="flex items-center gap-2 mb-2">
             <label className="min-w-[180px] text-sm">{label}</label>
-            <input
-                type="number"
+            <NumberInput
                 className="w-full border border-gray-300 px-3 py-2 rounded-md"
                 value={doorOpenings[timingKey] ?? ''}
-                onChange={(e) => handleTimingChange(timingKey, e.target.value)}
+                onChange={(v: number) => handleTimingChange(timingKey, v)}
             />
             <span className="text-sm text-gray-500">s</span>
         </div>
     )
 
-    const DoorInputs = () => (
+    const renderDoorInputs = () => (
         <>
             {commonCorridorMode && scenarioType && (
                 <>
@@ -577,30 +636,30 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
 
                     {scenarioType === "FSA" && (
                         <div className="mb-4">
-                            <TimingInput label="Stair door open:" timingKey="stair_open" />
-                            <TimingInput label="Apartment door open:" timingKey="apartment_open" />
+                            {renderTimingInput("Stair door open:", "stair_open")}
+                            {renderTimingInput("Apartment door open:", "apartment_open")}
                         </div>
                     )}
 
                     {scenarioType === "MOE" && (
                         <div className="mb-4">
-                            <TimingInput label="Apartment door open:" timingKey="apartment_open" />
-                            <TimingInput label="Apartment door close:" timingKey="apartment_close" />
-                            <TimingInput label="Stair door open:" timingKey="stair_open" />
-                            <TimingInput label="Stair door close:" timingKey="stair_close" />
+                            {renderTimingInput("Apartment door open:", "apartment_open")}
+                            {renderTimingInput("Apartment door close:", "apartment_close")}
+                            {renderTimingInput("Stair door open:", "stair_open")}
+                            {renderTimingInput("Stair door close:", "stair_close")}
                         </div>
                     )}
 
                     {scenarioType === "Both" && (
                         <div className="mb-4">
                             <h3 className="font-bold text-sm mb-2 mt-2">MOE Phase</h3>
-                            <TimingInput label="Apartment door open:" timingKey="apartment_open" />
-                            <TimingInput label="Apartment door close:" timingKey="apartment_close" />
-                            <TimingInput label="Stair door open:" timingKey="stair_open" />
-                            <TimingInput label="Stair door close:" timingKey="stair_close" />
+                            {renderTimingInput("Apartment door open:", "apartment_open")}
+                            {renderTimingInput("Apartment door close:", "apartment_close")}
+                            {renderTimingInput("Stair door open:", "stair_open")}
+                            {renderTimingInput("Stair door close:", "stair_close")}
                             <h3 className="font-bold text-sm mb-2 mt-4">FSA Phase</h3>
-                            <TimingInput label="Apartment door open:" timingKey="fsa_apartment_open" />
-                            <TimingInput label="Stair door open:" timingKey="fsa_stair_open" />
+                            {renderTimingInput("Apartment door open:", "fsa_apartment_open")}
+                            {renderTimingInput("Stair door open:", "fsa_stair_open")}
                         </div>
                     )}
                 </>
@@ -716,7 +775,7 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         </>
     )
 
-    const DeviceInputs = () => (
+    const renderDeviceInputs = () => (
         <>
             <h2 className="text-lg font-bold mb-4">Sensor Settings</h2>
             <label className="flex items-center gap-2 mb-4">
@@ -731,12 +790,12 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                 <>
                     <h3 className="font-bold mb-2">Corridor Sensor Heights (m above fire floor):</h3>
                     <p className="text-sm text-gray-500 mb-1">Temp, Pressure, Visibility, Velocity at each height</p>
-                    <input
+                    <BlurInput
                         type="text"
                         className="w-full border border-gray-300 px-3 py-2 rounded-md mb-4"
                         value={corridorSensorHeights.join(', ')}
-                        onChange={(e) => setCorridorSensorHeights(
-                            e.target.value.split(',').map(v => parseFloat(v.trim())).filter(v => !isNaN(v))
+                        onChange={(v: string) => setCorridorSensorHeights(
+                            v.split(',').map((s: string) => parseFloat(s.trim())).filter((n: number) => !isNaN(n))
                         )}
                         placeholder="e.g. 2.0"
                     />
@@ -930,7 +989,7 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         </>
     )
 
-    const StairInputs = () => {
+    const renderStairInputs = () => {
         // Compute orientation from landing centers
         const floorLanding = landingElements.find((el: any) => landingRoles[el.id] === 'floor')
         const halfLanding = landingElements.find((el: any) => landingRoles[el.id] === 'half')
@@ -1143,53 +1202,47 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         )
     }
 
-    const DisplayInputs = () => (
+    const renderDisplayInputs = () => (
         <>
             <h2 className="text-lg font-bold mb-2">Obstruction Transparency</h2>
             <p className="text-sm text-gray-500 mb-4">0 = opaque, 1 = fully transparent</p>
 
             <div className="flex items-center gap-2 mb-3">
                 <label className="min-w-[150px] text-sm font-medium">Stair Walls:</label>
-                <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    max="1"
+                <NumberInput
+                    min={0}
+                    max={1}
                     className="w-24 border border-gray-300 px-3 py-2 rounded-md"
                     value={obstructionTransparency?.stairWalls ?? 0.25}
-                    onChange={(e) => handleTransparencyChange('stairWalls', e.target.value)}
+                    onChange={(v: number) => handleTransparencyChange('stairWalls', String(v))}
                 />
             </div>
 
             <div className="flex items-center gap-2 mb-3">
                 <label className="min-w-[150px] text-sm font-medium">Stair Roof:</label>
-                <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    max="1"
+                <NumberInput
+                    min={0}
+                    max={1}
                     className="w-24 border border-gray-300 px-3 py-2 rounded-md"
                     value={obstructionTransparency?.stairRoof ?? 0.25}
-                    onChange={(e) => handleTransparencyChange('stairRoof', e.target.value)}
+                    onChange={(v: number) => handleTransparencyChange('stairRoof', String(v))}
                 />
             </div>
 
             <div className="flex items-center gap-2 mb-3">
                 <label className="min-w-[150px] text-sm font-medium">Fire Floor Walls:</label>
-                <input
-                    type="number"
-                    step="0.05"
-                    min="0"
-                    max="1"
+                <NumberInput
+                    min={0}
+                    max={1}
                     className="w-24 border border-gray-300 px-3 py-2 rounded-md"
                     value={obstructionTransparency?.fireFloorWalls ?? 0.0}
-                    onChange={(e) => handleTransparencyChange('fireFloorWalls', e.target.value)}
+                    onChange={(v: number) => handleTransparencyChange('fireFloorWalls', String(v))}
                 />
             </div>
         </>
     )
 
-    const ExtractInputs = () => (
+    const renderExtractInputs = () => (
         <>
             {extractElements.length > 0 ? (
                 <>
@@ -1224,45 +1277,45 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                                         {config.type === 'mechanical' && (
                                             <>
                                                 <label className="text-sm">Flow Rate (m³/s):
-                                                    <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                                    <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                         value={config.flowRate ?? 3.0}
-                                                        onChange={(e) => handleExtractConfigChange(extract.id, 'flowRate', Number(e.target.value))}
+                                                        onChange={(v: number) => handleExtractConfigChange(extract.id, 'flowRate', v)}
                                                     />
                                                 </label>
                                                 <label className="text-sm">TAU_V (s):
-                                                    <input type="number" step="1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                                    <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                         value={config.tauV ?? -10}
-                                                        onChange={(e) => handleExtractConfigChange(extract.id, 'tauV', Number(e.target.value))}
+                                                        onChange={(v: number) => handleExtractConfigChange(extract.id, 'tauV', v)}
                                                     />
                                                 </label>
                                             </>
                                         )}
 
                                         <label className="text-sm">Shaft Width (m):
-                                            <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                            <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                 value={config.shaftWidth ?? 0.9}
-                                                onChange={(e) => handleExtractConfigChange(extract.id, 'shaftWidth', Number(e.target.value))}
+                                                onChange={(v: number) => handleExtractConfigChange(extract.id, 'shaftWidth', v)}
                                             />
                                         </label>
 
                                         <label className="text-sm">Shaft Depth (m):
-                                            <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                            <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                 value={config.shaftDepth ?? 0.9}
-                                                onChange={(e) => handleExtractConfigChange(extract.id, 'shaftDepth', Number(e.target.value))}
+                                                onChange={(v: number) => handleExtractConfigChange(extract.id, 'shaftDepth', v)}
                                             />
                                         </label>
 
                                         <label className="text-sm">Opening Height (m):
-                                            <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                            <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                 value={config.openingHeight ?? 1.3}
-                                                onChange={(e) => handleExtractConfigChange(extract.id, 'openingHeight', Number(e.target.value))}
+                                                onChange={(v: number) => handleExtractConfigChange(extract.id, 'openingHeight', v)}
                                             />
                                         </label>
 
                                         <label className="text-sm">Opening Base (m above floor):
-                                            <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                            <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                 value={config.openingBase ?? 0.9}
-                                                onChange={(e) => handleExtractConfigChange(extract.id, 'openingBase', Number(e.target.value))}
+                                                onChange={(v: number) => handleExtractConfigChange(extract.id, 'openingBase', v)}
                                             />
                                         </label>
 
@@ -1280,10 +1333,10 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
 
                                         {config.activation === 'timed' && (
                                             <label className="text-sm">Activation Time (s):
-                                                <input type="number" className="ml-2 border px-2 py-1 rounded-md w-24"
-                                                    value={config.activationTime ?? ''}
+                                                <NumberInput nullable className="ml-2 border px-2 py-1 rounded-md w-24"
+                                                    value={config.activationTime ?? null}
                                                     placeholder="e.g. 60"
-                                                    onChange={(e) => handleExtractConfigChange(extract.id, 'activationTime', e.target.value ? Number(e.target.value) : null)}
+                                                    onChange={(v: number | null) => handleExtractConfigChange(extract.id, 'activationTime', v)}
                                                 />
                                             </label>
                                         )}
@@ -1299,7 +1352,7 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         </>
     )
 
-    const InletInputs = () => (
+    const renderInletInputs = () => (
         <>
             {inletElements.length > 0 ? (
                 <>
@@ -1334,31 +1387,31 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                                         {config.type === 'mechanical' && (
                                             <>
                                                 <label className="text-sm">Flow Rate (m³/s):
-                                                    <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                                    <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                         value={config.flowRate ?? 3.0}
-                                                        onChange={(e) => handleInletConfigChange(inlet.id, 'flowRate', Number(e.target.value))}
+                                                        onChange={(v: number) => handleInletConfigChange(inlet.id, 'flowRate', v)}
                                                     />
                                                 </label>
                                                 <label className="text-sm">TAU_V (s):
-                                                    <input type="number" step="1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                                    <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                         value={config.tauV ?? -10}
-                                                        onChange={(e) => handleInletConfigChange(inlet.id, 'tauV', Number(e.target.value))}
+                                                        onChange={(v: number) => handleInletConfigChange(inlet.id, 'tauV', v)}
                                                     />
                                                 </label>
                                             </>
                                         )}
 
                                         <label className="text-sm">Opening Height (m):
-                                            <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                            <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                 value={config.openingHeight ?? 0.8}
-                                                onChange={(e) => handleInletConfigChange(inlet.id, 'openingHeight', Number(e.target.value))}
+                                                onChange={(v: number) => handleInletConfigChange(inlet.id, 'openingHeight', v)}
                                             />
                                         </label>
 
                                         <label className="text-sm">Opening Base (m above floor):
-                                            <input type="number" step="0.1" className="ml-2 border px-2 py-1 rounded-md w-24"
+                                            <NumberInput className="ml-2 border px-2 py-1 rounded-md w-24"
                                                 value={config.openingBase ?? 0.0}
-                                                onChange={(e) => handleInletConfigChange(inlet.id, 'openingBase', Number(e.target.value))}
+                                                onChange={(v: number) => handleInletConfigChange(inlet.id, 'openingBase', v)}
                                             />
                                         </label>
                                     </div>
@@ -1605,27 +1658,27 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
         // sit beside the panel instead of behind a centered modal.
         <SidePanel title="FDS Inputs" side="right" onClose={onClose} contentRef={scrollRef}>
             <div className="mb-4 border-b flex flex-wrap">
-                <TabButton tab="general" label="General" />
-                <TabButton tab="fire" label="Fire" />
-                <TabButton tab="scenario" label="Scenario" />
-                <TabButton tab="doors" label="Doors" />
-                <TabButton tab="devices" label="Devices" />
-                <TabButton tab="stairs" label="Stairs" />
-                <TabButton tab="extracts" label="Extracts" />
-                <TabButton tab="zones" label="Zones" />
-                <TabButton tab="display" label="Display" />
+                {renderTabButton('general', 'General')}
+                {renderTabButton('fire', 'Fire')}
+                {renderTabButton('scenario', 'Scenario')}
+                {renderTabButton('doors', 'Doors')}
+                {renderTabButton('devices', 'Devices')}
+                {renderTabButton('stairs', 'Stairs')}
+                {renderTabButton('extracts', 'Extracts')}
+                {renderTabButton('zones', 'Zones')}
+                {renderTabButton('display', 'Display')}
             </div>
 
             <div className="mt-4">
-                {activeTab === 'general' && <GeneralInputs />}
-                {activeTab === 'fire' && <FireInputs />}
-                {activeTab === 'scenario' && <ScenarioInputs />}
-                {activeTab === 'doors' && <DoorInputs />}
-                {activeTab === 'devices' && <DeviceInputs />}
-                {activeTab === 'stairs' && <StairInputs />}
-                {activeTab === 'extracts' && <><ExtractInputs /><InletInputs /></>}
+                {activeTab === 'general' && renderGeneralInputs()}
+                {activeTab === 'fire' && renderFireInputs()}
+                {activeTab === 'scenario' && renderScenarioInputs()}
+                {activeTab === 'doors' && renderDoorInputs()}
+                {activeTab === 'devices' && renderDeviceInputs()}
+                {activeTab === 'stairs' && renderStairInputs()}
+                {activeTab === 'extracts' && <>{renderExtractInputs()}{renderInletInputs()}</>}
                 {activeTab === 'zones' && zoneContent}
-                {activeTab === 'display' && <DisplayInputs />}
+                {activeTab === 'display' && renderDisplayInputs()}
             </div>
 
             <button className="px-4 py-2 bg-blue-500 text-white rounded-lg mt-4" onClick={handleClick}>
