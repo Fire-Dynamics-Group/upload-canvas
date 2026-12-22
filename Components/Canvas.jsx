@@ -21,6 +21,7 @@ import { CSVLink } from 'react-csv'
 import useStore from '../store/useStore'
 import { calcDistance } from '@/utils/helperFunctions'
 import { computeShaftRect } from '@/utils/shaftGeometry'
+import { getElementHandles, hitVertexHandle, applyVertexHandleDrag } from '@/utils/vertexHandles'
 import { computeAutoSprinklerPositions, shouldShowAutoSprinklers } from '@/utils/autoSprinklers'
 import { computeTimeEqLabels } from '@/utils/timeEqLabels'
 import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, projectSpanOntoWall, baysCoveredBySpan, polylineLength, pointAtDistanceAlong, splitIntoElevations, pointToPolylineDistance } from '@/utils/efsViewFactor'
@@ -376,6 +377,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const [efsColumnDrag, setEfsColumnDrag] = useState(null)
     const [efsColumnStartDrag, setEfsColumnStartDrag] = useState(null)
     const [efsColumnMarquee, setEfsColumnMarquee] = useState(null)
+    const [vertexDrag, setVertexDrag] = useState(null) // { element, handleIndex, currentPoint }
     const [scalePoints, setScalePoints] = useState([])
     const canvasWidth = dimensions.width
     const canvasHeight = dimensions.height
@@ -714,6 +716,19 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             const raw = canvasPoint(event, canvasRef.current)
             setIsCtrlPressed(event.ctrlKey)
             setIsShiftPressed(event.shiftKey)
+            if (tool === 'selection' && vertexDrag) {
+                let pt = raw
+                if (event.ctrlKey || isCtrlPressed) {
+                    const pts = vertexDrag.element.points || []
+                    const adjIdx = vertexDrag.handleIndex > 0 ? vertexDrag.handleIndex - 1 : (pts.length > 1 ? 1 : -1)
+                    if (adjIdx >= 0 && pts[adjIdx]) {
+                        pt = snapVertexOrtho(pt, pts[adjIdx])
+                    }
+                }
+                pt = snapVertexToGrid(pt)
+                setVertexDrag((prev) => (prev ? { ...prev, currentPoint: pt } : null))
+                return
+            }
             if (currentMode === 'efs' && efsColumnMarquee) {
                 setEfsColumnMarquee((prev) => (prev ? { ...prev, x2: raw.x, y2: raw.y } : null))
                 return
@@ -841,7 +856,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         return () => {
             window.removeEventListener("mousemove", handleMouseMove)
         }
-    }, [isDrawing, currentPoly, scalePoints, tool, currentRect, selectedElement, comment, pixelsPerMesh, elements, isShiftPressed, isCtrlPressed, currentMode, hasScale, zoom, efsColumnDrag, efsColumnStartDrag, efsColumnMarquee])
+    }, [isDrawing, currentPoly, scalePoints, tool, currentRect, selectedElement, vertexDrag, comment, pixelsPerMesh, elements, isShiftPressed, isCtrlPressed, currentMode, hasScale, zoom, efsColumnDrag, efsColumnStartDrag, efsColumnMarquee])
 
     function deltaGridlines(pxPerMesh, tool) { // actioned if debug mode and after scale set normally
         setPixelsPerMesh(pxPerMesh)
@@ -1015,6 +1030,23 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                         context.lineTo(current.x, current.y)
                         context.stroke()
                         context.restore()
+
+            // Draw draggable corner/vertex handles on selected shape in selection mode
+            if (tool === 'selection') {
+                const handles = getElementHandles(activeSelectedEl)
+                if (handles.length > 0) {
+                    context.save()
+                    for (const h of handles) {
+                        const isDraggingThis = vertexDrag && vertexDrag.handleIndex === h.index
+                        context.fillStyle = isDraggingThis ? '#ff6600' : '#ffffff'
+                        context.strokeStyle = '#ff6600'
+                        context.lineWidth = 2
+                        context.fillRect(h.x - 4, h.y - 4, 8, 8)
+                        context.strokeRect(h.x - 4, h.y - 4, 8, 8)
+                    }
+                    context.restore()
+                }
+            }
                     } else {
                         context.moveTo(prev.x, prev.y)
                         context.lineTo(current.x, current.y)
@@ -1097,9 +1129,12 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             }
         }
         if (selectedElement) {
+            const activeSelectedEl = (vertexDrag && vertexDrag.element?.id === selectedElement["element"]?.id)
+                ? { ...selectedElement["element"], points: applyVertexHandleDrag(vertexDrag.element, vertexDrag.handleIndex, vertexDrag.currentPoint) }
+                : selectedElement["element"]
             // draw dashed box around element
-            let selectedPoints = selectedElement["element"]["points"]
-            let selectedType = selectedElement["element"]["type"]
+            let selectedPoints = activeSelectedEl["points"]
+            let selectedType = activeSelectedEl["type"]
             let rectOutlinePoints = (selectedType === 'rect') ? selectedPoints : [selectedElement["pointerDown"]]
             // if mesh/rect then needs to use delta for max and min y
             // find points
@@ -1169,6 +1204,23 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         }
             context.restore()
 
+            // Draw draggable corner/vertex handles on selected shape in selection mode
+            if (tool === 'selection') {
+                const handles = getElementHandles(activeSelectedEl)
+                if (handles.length > 0) {
+                    context.save()
+                    for (const h of handles) {
+                        const isDraggingThis = vertexDrag && vertexDrag.handleIndex === h.index
+                        context.fillStyle = isDraggingThis ? '#ff6600' : '#ffffff'
+                        context.strokeStyle = '#ff6600'
+                        context.lineWidth = 2
+                        context.fillRect(h.x - 4, h.y - 4, 8, 8)
+                        context.strokeRect(h.x - 4, h.y - 4, 8, 8)
+                    }
+                    context.restore()
+                }
+            }
+
             // Floating label near the click anchor so the user can read what
             // Delete / Backspace / Escape will remove. Title-cases the comment (or falls
             // back to the element type) and appends a "(1 of N)" suffix when
@@ -1218,6 +1270,23 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 context.textBaseline = 'top'
                 context.fillText(labelText, boxX + padX, boxY + padY)
                 context.restore()
+
+            // Draw draggable corner/vertex handles on selected shape in selection mode
+            if (tool === 'selection') {
+                const handles = getElementHandles(activeSelectedEl)
+                if (handles.length > 0) {
+                    context.save()
+                    for (const h of handles) {
+                        const isDraggingThis = vertexDrag && vertexDrag.handleIndex === h.index
+                        context.fillStyle = isDraggingThis ? '#ff6600' : '#ffffff'
+                        context.strokeStyle = '#ff6600'
+                        context.lineWidth = 2
+                        context.fillRect(h.x - 4, h.y - 4, 8, 8)
+                        context.strokeRect(h.x - 4, h.y - 4, 8, 8)
+                    }
+                    context.restore()
+                }
+            }
             }
     }
 
@@ -1530,6 +1599,23 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 context.strokeText(text, x + 6, y - 6)
                 context.fillText(text, x + 6, y - 6)
                 context.restore()
+
+            // Draw draggable corner/vertex handles on selected shape in selection mode
+            if (tool === 'selection') {
+                const handles = getElementHandles(activeSelectedEl)
+                if (handles.length > 0) {
+                    context.save()
+                    for (const h of handles) {
+                        const isDraggingThis = vertexDrag && vertexDrag.handleIndex === h.index
+                        context.fillStyle = isDraggingThis ? '#ff6600' : '#ffffff'
+                        context.strokeStyle = '#ff6600'
+                        context.lineWidth = 2
+                        context.fillRect(h.x - 4, h.y - 4, 8, 8)
+                        context.strokeRect(h.x - 4, h.y - 4, 8, 8)
+                    }
+                    context.restore()
+                }
+            }
             }
             const { walls, openings } = computeTimeEqLabels(elements)
             walls.forEach((w) => drawTimeEqLabel(w.text, w.x, w.y, elementConfig['obstruction']))
@@ -1641,6 +1727,23 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 context.stroke()
             }
             context.restore()
+
+            // Draw draggable corner/vertex handles on selected shape in selection mode
+            if (tool === 'selection') {
+                const handles = getElementHandles(activeSelectedEl)
+                if (handles.length > 0) {
+                    context.save()
+                    for (const h of handles) {
+                        const isDraggingThis = vertexDrag && vertexDrag.handleIndex === h.index
+                        context.fillStyle = isDraggingThis ? '#ff6600' : '#ffffff'
+                        context.strokeStyle = '#ff6600'
+                        context.lineWidth = 2
+                        context.fillRect(h.x - 4, h.y - 4, 8, 8)
+                        context.strokeRect(h.x - 4, h.y - 4, 8, 8)
+                    }
+                    context.restore()
+                }
+            }
         }
 
         // First-click marker: magenta dot at the snapped cursor, showing
@@ -1664,6 +1767,23 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.arc(markerPoint.x, markerPoint.y, 4, 0, Math.PI * 2)
             context.fill()
             context.restore()
+
+            // Draw draggable corner/vertex handles on selected shape in selection mode
+            if (tool === 'selection') {
+                const handles = getElementHandles(activeSelectedEl)
+                if (handles.length > 0) {
+                    context.save()
+                    for (const h of handles) {
+                        const isDraggingThis = vertexDrag && vertexDrag.handleIndex === h.index
+                        context.fillStyle = isDraggingThis ? '#ff6600' : '#ffffff'
+                        context.strokeStyle = '#ff6600'
+                        context.lineWidth = 2
+                        context.fillRect(h.x - 4, h.y - 4, 8, 8)
+                        context.strokeRect(h.x - 4, h.y - 4, 8, 8)
+                    }
+                    context.restore()
+                }
+            }
         }
 
         // Scale-tool crosshair: full-canvas horizontal + vertical lines through
@@ -1714,9 +1834,26 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 context.setLineDash([])
             }
             context.restore()
+
+            // Draw draggable corner/vertex handles on selected shape in selection mode
+            if (tool === 'selection') {
+                const handles = getElementHandles(activeSelectedEl)
+                if (handles.length > 0) {
+                    context.save()
+                    for (const h of handles) {
+                        const isDraggingThis = vertexDrag && vertexDrag.handleIndex === h.index
+                        context.fillStyle = isDraggingThis ? '#ff6600' : '#ffffff'
+                        context.strokeStyle = '#ff6600'
+                        context.lineWidth = 2
+                        context.fillRect(h.x - 4, h.y - 4, 8, 8)
+                        context.strokeRect(h.x - 4, h.y - 4, 8, 8)
+                    }
+                    context.restore()
+                }
+            }
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, vertexDrag, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
@@ -2142,6 +2279,21 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         } else if (tool === 'selection') {
             const pointer = canvasPoint(event, canvasRef.current)
 
+            // Check if user grabbed a vertex/corner handle on the currently selected element
+            if (selectedElement?.element) {
+                const handles = getElementHandles(selectedElement.element)
+                const hit = hitVertexHandle(handles, pointer, canvasSnapThreshold(12, zoom))
+                if (hit) {
+                    setVertexDrag({
+                        element: selectedElement.element,
+                        handleIndex: hit.index,
+                        currentPoint: { x: hit.x, y: hit.y },
+                    })
+                    event.preventDefault()
+                    return
+                }
+            }
+
             // Alt+click near the previous selection anchor cycles through
             // stacked candidates without rebuilding the list. Matches
             // Figma / Illustrator / Inkscape muscle memory.
@@ -2397,6 +2549,15 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     }
                 }
             }
+            return
+        }
+        if (tool === 'selection' && vertexDrag) {
+            pointerHeldRef.current = false
+            const updatedPoints = applyVertexHandleDrag(vertexDrag.element, vertexDrag.handleIndex, vertexDrag.currentPoint)
+            const updatedElement = { ...vertexDrag.element, points: updatedPoints }
+            changeElement(updatedElement)
+            assignSelection({ element: updatedElement, pointerDown: { ...vertexDrag.currentPoint } })
+            setVertexDrag(null)
             return
         }
         if (currentMode === 'efs' && tool === 'efsBay') return
