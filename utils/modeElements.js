@@ -20,14 +20,14 @@ export const MODE_ELEMENT_COMMENTS = {
 }
 
 export const MODE_TOOLS = {
-    fdsGen: ['selection', 'scale', 'polyline', 'rect', 'point'],
-    radiation: ['selection', 'scale', 'polyline', 'point'],
-    timeEq: ['selection', 'scale', 'polyline'],
-    efs: ['selection', 'scale', 'polyline', 'efsColumn', 'efsBay'],
+    fdsGen: ['selection', 'scale', 'measure', 'polyline', 'rect', 'point'],
+    radiation: ['selection', 'scale', 'measure', 'polyline', 'point'],
+    timeEq: ['selection', 'scale', 'measure', 'polyline'],
+    efs: ['selection', 'scale', 'measure', 'polyline', 'efsColumn', 'efsBay'],
 }
 
 export function isCommentAllowedForMode(mode, comment) {
-    if (!comment || comment === 'scale') return true
+    if (!comment || comment === 'scale' || comment === 'measure') return true
     const allowed = MODE_ELEMENT_COMMENTS[mode]
     if (!allowed) return true
     return allowed.includes(comment)

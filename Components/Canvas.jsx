@@ -21,6 +21,7 @@ import { CSVLink } from 'react-csv'
 import useStore from '../store/useStore'
 import { calcDistance } from '@/utils/helperFunctions'
 import { computeShaftRect } from '@/utils/shaftGeometry'
+import { formatMeasuredDistance } from '@/utils/measureDistance'
 import { computeAutoSprinklerPositions, shouldShowAutoSprinklers } from '@/utils/autoSprinklers'
 import { computeTimeEqLabels } from '@/utils/timeEqLabels'
 import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, projectSpanOntoWall, baysCoveredBySpan, polylineLength, pointAtDistanceAlong, splitIntoElevations, pointToPolylineDistance } from '@/utils/efsViewFactor'
@@ -377,6 +378,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const [efsColumnStartDrag, setEfsColumnStartDrag] = useState(null)
     const [efsColumnMarquee, setEfsColumnMarquee] = useState(null)
     const [scalePoints, setScalePoints] = useState([])
+    const [measurePoints, setMeasurePoints] = useState([])
     const canvasWidth = dimensions.width
     const canvasHeight = dimensions.height
     // TODO: if drawing have line between penultimate point and cursor
@@ -547,6 +549,11 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             }
             if (key === 'Escape') {
                 setIsEscapePressed(true)
+                if (tool === 'measure') {
+                    setMeasurePoints([])
+                    setGuideLine(null)
+                    setSnapGuides([])
+                }
             }
             if (action.type === 'deleteSelection') {
                 e.preventDefault()
@@ -774,7 +781,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             const isMeshRect = tool === 'rect' && comment && comment.toLowerCase().includes('mesh')
 
             // In-progress (post-first-click) branch.
-            if (selectedElement || (isDrawing && currentPoly.length > 0) || (tool === 'scale' && scalePoints.length === 1) || (tool === 'rect' && currentRect.length === 1)) {
+            if (selectedElement || (isDrawing && currentPoly.length > 0) || (tool === 'scale' && scalePoints.length === 1) || (tool === 'measure' && measurePoints.length === 1) || (tool === 'rect' && currentRect.length === 1)) {
                 event.preventDefault()
                 if (tool === 'rect' && currentRect.length === 1 && isMeshRect) {
                     const { guideLine, snapGuides } = computeMeshHoverFromCursor(raw)
@@ -790,6 +797,10 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     setSnapGuides(snapGuides)
                 } else if (tool === 'scale' && scalePoints.length === 1) {
                     const { guideLine, snapGuides } = computeScaleHoverFromCursor(raw, event.ctrlKey)
+                    setGuideLine(guideLine)
+                    setSnapGuides(snapGuides)
+                } else if (tool === 'measure' && measurePoints.length === 1) {
+                    const { guideLine, snapGuides } = computeHoverFromCursor(raw, measurePoints)
                     setGuideLine(guideLine)
                     setSnapGuides(snapGuides)
                 } else if (shouldNudgeHeldVertex({
@@ -826,7 +837,16 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 const { guideLine, snapGuides } = computeHoverFromCursor(raw, [])
                 setGuideLine(guideLine)
                 setSnapGuides(snapGuides)
-            } else if (tool === 'scale') {
+            } else if (tool === 'measure') {
+            let newP = canvasPoint(event, canvasRef.current)
+            if ((event.ctrlKey || isCtrlPressed) && measurePoints.length === 1) {
+                newP = snapVertexOrtho(newP, measurePoints[0])
+            }
+            newP = snapVertexWithPointPriority(newP).point
+            setMeasurePoints((prev) => (prev.length === 1 ? [prev[0], newP] : [newP]))
+            setGuideLine(null)
+            setSnapGuides([])
+        } else if (tool === 'scale') {
                 const { guideLine, snapGuides } = computeScaleHoverFromCursor(raw, event.ctrlKey)
                 setGuideLine(guideLine)
                 setSnapGuides(snapGuides)
@@ -841,7 +861,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         return () => {
             window.removeEventListener("mousemove", handleMouseMove)
         }
-    }, [isDrawing, currentPoly, scalePoints, tool, currentRect, selectedElement, comment, pixelsPerMesh, elements, isShiftPressed, isCtrlPressed, currentMode, hasScale, zoom, efsColumnDrag, efsColumnStartDrag, efsColumnMarquee])
+    }, [isDrawing, currentPoly, scalePoints, measurePoints, tool, currentRect, selectedElement, comment, pixelsPerMesh, elements, isShiftPressed, isCtrlPressed, currentMode, hasScale, zoom, efsColumnDrag, efsColumnStartDrag, efsColumnMarquee])
 
     function deltaGridlines(pxPerMesh, tool) { // actioned if debug mode and after scale set normally
         setPixelsPerMesh(pxPerMesh)
@@ -1503,7 +1523,16 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         if (isDrawing) {
             if (tool === 'polyline') {
                 drawPolyAndGuide(currentPoly, comment, context)
-            } else if (tool === 'scale') {
+            } else if (tool === 'measure') {
+            let newP = canvasPoint(event, canvasRef.current)
+            if ((event.ctrlKey || isCtrlPressed) && measurePoints.length === 1) {
+                newP = snapVertexOrtho(newP, measurePoints[0])
+            }
+            newP = snapVertexWithPointPriority(newP).point
+            setMeasurePoints((prev) => (prev.length === 1 ? [prev[0], newP] : [newP]))
+            setGuideLine(null)
+            setSnapGuides([])
+        } else if (tool === 'scale') {
                 drawPolyAndGuide(scalePoints, tool, context)
             } else if (tool === 'point') {
                 drawPolyline(currentPoint, context, comment)
@@ -1643,12 +1672,56 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
+        // Measure tool overlay: temporary dashed segment + calibrated distance badge
+        if (tool === 'measure' && measurePoints.length >= 1) {
+            const mStart = measurePoints[0]
+            const mEnd = measurePoints.length === 2 ? measurePoints[1] : (guideLine || markerPoint)
+            if (mEnd) {
+                const { label } = formatMeasuredDistance(mStart, mEnd, pixelsPerMesh, hasScale)
+                context.save()
+                context.setLineDash([5, 4])
+                context.strokeStyle = '#7c3aed'
+                context.lineWidth = 2
+                context.beginPath()
+                context.moveTo(mStart.x, mStart.y)
+                context.lineTo(mEnd.x, mEnd.y)
+                context.stroke()
+                context.setLineDash([])
+
+                context.fillStyle = '#7c3aed'
+                for (const pt of [mStart, mEnd]) {
+                    context.beginPath()
+                    context.arc(pt.x, pt.y, 4, 0, Math.PI * 2)
+                    context.fill()
+                }
+
+                if (label) {
+                    const midX = (mStart.x + mEnd.x) / 2
+                    const midY = (mStart.y + mEnd.y) / 2
+                    context.font = 'bold 12px sans-serif'
+                    const metrics = context.measureText(label)
+                    const padX = 6, boxH = 20
+                    const boxW = metrics.width + padX * 2
+                    const boxX = midX - boxW / 2
+                    const boxY = midY - boxH - 8
+                    context.fillStyle = 'rgba(255, 255, 255, 0.95)'
+                    context.strokeStyle = '#7c3aed'
+                    context.lineWidth = 1.5
+                    context.fillRect(boxX, boxY, boxW, boxH)
+                    context.strokeRect(boxX, boxY, boxW, boxH)
+                    context.fillStyle = '#4c1d95'
+                    context.fillText(label, boxX + padX, boxY + 14)
+                }
+                context.restore()
+            }
+        }
+
         // First-click marker: magenta dot at the snapped cursor, showing
         // exactly where the next click will land. Fires for every drawing
         // tool (point, polyline, rect, scale). Suppressed when an element is
         // selected, since clicks in that state manipulate the selection
         // rather than placing a new element. Per docs/first-click-feedback.md.
-        const DRAWING_TOOLS_FOR_MARKER = ['point', 'polyline', 'rect', 'scale']
+        const DRAWING_TOOLS_FOR_MARKER = ['point', 'polyline', 'rect', 'scale', 'measure']
         let markerPoint = guideLine
         if (guideLine && isCtrlPressed) {
             if (tool === 'scale' && scalePoints.length === 1) {
@@ -1664,6 +1737,50 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.arc(markerPoint.x, markerPoint.y, 4, 0, Math.PI * 2)
             context.fill()
             context.restore()
+        }
+
+        // Measure tool overlay: temporary dashed segment + calibrated distance badge
+        if (tool === 'measure' && measurePoints.length >= 1) {
+            const mStart = measurePoints[0]
+            const mEnd = measurePoints.length === 2 ? measurePoints[1] : (guideLine || markerPoint)
+            if (mEnd) {
+                const { label } = formatMeasuredDistance(mStart, mEnd, pixelsPerMesh, hasScale)
+                context.save()
+                context.setLineDash([5, 4])
+                context.strokeStyle = '#7c3aed'
+                context.lineWidth = 2
+                context.beginPath()
+                context.moveTo(mStart.x, mStart.y)
+                context.lineTo(mEnd.x, mEnd.y)
+                context.stroke()
+                context.setLineDash([])
+
+                context.fillStyle = '#7c3aed'
+                for (const pt of [mStart, mEnd]) {
+                    context.beginPath()
+                    context.arc(pt.x, pt.y, 4, 0, Math.PI * 2)
+                    context.fill()
+                }
+
+                if (label) {
+                    const midX = (mStart.x + mEnd.x) / 2
+                    const midY = (mStart.y + mEnd.y) / 2
+                    context.font = 'bold 12px sans-serif'
+                    const metrics = context.measureText(label)
+                    const padX = 6, boxH = 20
+                    const boxW = metrics.width + padX * 2
+                    const boxX = midX - boxW / 2
+                    const boxY = midY - boxH - 8
+                    context.fillStyle = 'rgba(255, 255, 255, 0.95)'
+                    context.strokeStyle = '#7c3aed'
+                    context.lineWidth = 1.5
+                    context.fillRect(boxX, boxY, boxW, boxH)
+                    context.strokeRect(boxX, boxY, boxW, boxH)
+                    context.fillStyle = '#4c1d95'
+                    context.fillText(label, boxX + padX, boxY + 14)
+                }
+                context.restore()
+            }
         }
 
         // Scale-tool crosshair: full-canvas horizontal + vertical lines through
@@ -1716,7 +1833,51 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+        // Measure tool overlay: temporary dashed segment + calibrated distance badge
+        if (tool === 'measure' && measurePoints.length >= 1) {
+            const mStart = measurePoints[0]
+            const mEnd = measurePoints.length === 2 ? measurePoints[1] : (guideLine || markerPoint)
+            if (mEnd) {
+                const { label } = formatMeasuredDistance(mStart, mEnd, pixelsPerMesh, hasScale)
+                context.save()
+                context.setLineDash([5, 4])
+                context.strokeStyle = '#7c3aed'
+                context.lineWidth = 2
+                context.beginPath()
+                context.moveTo(mStart.x, mStart.y)
+                context.lineTo(mEnd.x, mEnd.y)
+                context.stroke()
+                context.setLineDash([])
+
+                context.fillStyle = '#7c3aed'
+                for (const pt of [mStart, mEnd]) {
+                    context.beginPath()
+                    context.arc(pt.x, pt.y, 4, 0, Math.PI * 2)
+                    context.fill()
+                }
+
+                if (label) {
+                    const midX = (mStart.x + mEnd.x) / 2
+                    const midY = (mStart.y + mEnd.y) / 2
+                    context.font = 'bold 12px sans-serif'
+                    const metrics = context.measureText(label)
+                    const padX = 6, boxH = 20
+                    const boxW = metrics.width + padX * 2
+                    const boxX = midX - boxW / 2
+                    const boxY = midY - boxH - 8
+                    context.fillStyle = 'rgba(255, 255, 255, 0.95)'
+                    context.strokeStyle = '#7c3aed'
+                    context.lineWidth = 1.5
+                    context.fillRect(boxX, boxY, boxW, boxH)
+                    context.strokeRect(boxX, boxY, boxW, boxH)
+                    context.fillStyle = '#4c1d95'
+                    context.fillText(label, boxX + padX, boxY + 14)
+                }
+                context.restore()
+            }
+        }
+
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, measurePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, hasScale, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
@@ -2238,6 +2399,15 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             }
             event.preventDefault()
 
+        } else if (tool === 'measure') {
+            let newP = canvasPoint(event, canvasRef.current)
+            if ((event.ctrlKey || isCtrlPressed) && measurePoints.length === 1) {
+                newP = snapVertexOrtho(newP, measurePoints[0])
+            }
+            newP = snapVertexWithPointPriority(newP).point
+            setMeasurePoints((prev) => (prev.length === 1 ? [prev[0], newP] : [newP]))
+            setGuideLine(null)
+            setSnapGuides([])
         } else if (tool === 'scale') {
             if (scalePoints.length < 2) {
                 // if (scalePoints.length == 1) {
