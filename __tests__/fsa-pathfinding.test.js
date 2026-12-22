@@ -5,6 +5,7 @@ import {
     dijkstra,
     findFsaSensorLocationsFromPath,
     runFsaPathfinding,
+    runFsaAcrossZones,
 } from '../utils/fsaPathfinding'
 
 // Straight corridor: 10m x 2m
@@ -322,5 +323,35 @@ describe('runFsaPathfinding with custom sensor distances', () => {
         })
         expect(result).not.toBeNull()
         expect(result.sensorLocations).toHaveProperty('2')
+    })
+})
+
+describe('runFsaAcrossZones (Issue #93)', () => {
+    it('falls back to full corridor polygon when zones[0] does not span start-to-end', () => {
+        const pxPerM = 10
+        const smallLobbyZone = {
+            points: [
+                { x: 80, y: 0 },
+                { x: 100, y: 0 },
+                { x: 100, y: 20 },
+                { x: 80, y: 20 },
+            ],
+        }
+        const fullCorridorPx = [
+            { x: 0, y: 0 },
+            { x: 100, y: 0 },
+            { x: 100, y: 20 },
+            { x: 0, y: 20 },
+        ]
+        const result = runFsaAcrossZones(
+            { x: 0.5, y: 1.0 },
+            { x: 9.5, y: 1.0 },
+            [smallLobbyZone],
+            fullCorridorPx,
+            pxPerM
+        )
+        expect(result).not.toBeNull()
+        expect(result.sensorLocations).toHaveProperty('2')
+        expect(result.sensorLocations).toHaveProperty('4')
     })
 })
