@@ -1319,6 +1319,15 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                                             />
                                         </label>
 
+                                        <label className="flex items-center gap-2 text-sm cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={Boolean(config.flipDirection)}
+                                                onChange={(e) => handleExtractConfigChange(extract.id, 'flipDirection', e.target.checked)}
+                                            />
+                                            <span>Flip shaft direction</span>
+                                        </label>
+
                                         <label className="text-sm">Activation:
                                             <select
                                                 className="ml-2 border border-gray-300 px-2 py-1 rounded-md text-sm"

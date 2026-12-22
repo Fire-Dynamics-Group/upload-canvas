@@ -1370,7 +1370,8 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     }
 
                     // Draw shaft rectangle
-                    const shaftRect = computeShaftRect(pts, shaftDepthPx, corridorCentroid)
+                    const shaftWidthPx = config.shaftWidth ? config.shaftWidth * pxPerM : null
+                    const shaftRect = computeShaftRect(pts, shaftDepthPx, corridorCentroid, shaftWidthPx, Boolean(config.flipDirection))
                     if (shaftRect) {
                         context.beginPath()
                         context.moveTo(shaftRect[0].x, shaftRect[0].y)
