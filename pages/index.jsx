@@ -17,6 +17,7 @@ import useUserName from '../hooks/useUserName'
 import useCanvasPan from '../hooks/useCanvasPan'
 import { isDbBacked, autosaveSnapshot } from '../store/persistenceModes'
 import { savePdfToIndexedDB, loadPdfFromIndexedDB } from '../utils/pdfStorage'
+import { selectInitialFloor } from '../utils/selectInitialFloor'
 import { computeFramingScroll, elementPixelBox } from '../utils/viewportFraming'
 import { useRouter } from 'next/router'
 import Link from 'next/link'
@@ -610,7 +611,7 @@ export default function Home() {
     setIsLoadingFromServer(true)
     try {
       const project = await loadProject(projectId)
-      const floor = project.floors?.[0]
+      const floor = selectInitialFloor(project.floors)
 
       if (project.mode) {
         useStore.getState().setCurrentMode(project.mode)
