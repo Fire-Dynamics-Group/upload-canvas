@@ -27,7 +27,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
-import { formatScaleSpanLabel, computeScaleJumpScroll, confirmClearScalePoints } from '@/utils/scaleQa'
+import { formatScaleSpanLabel, computeScaleJumpScroll } from '@/utils/scaleQa'
 import { get } from 'http'
 
 /**
@@ -394,6 +394,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
 
     // below logic for popup
     const [showPopup, setShowPopup] = useState(false)
+    const [showClearScaleConfirm, setShowClearScaleConfirm] = useState(false)
     const [scaleDistance, setScaleDistance] = useState(null)
     const selectedElement = useStore((state) => state.selectedElement)
     const setSelectedElement = useStore((state) => state.setSelectedElement)
@@ -540,12 +541,16 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             if (action.type === 'restartScale') {
                 if (!showPopup) {
                     e.preventDefault()
-                    if (!confirmClearScalePoints(scalePoints, window.confirm)) {
-                        return
+                    if (scalePoints.length < 2) {
+                        setScalePoints([])
+                        setIsDrawing(false)
+                        setSnapGuides([])
+                        setShowClearScaleConfirm(false)
+                    } else if (showClearScaleConfirm) {
+                        setShowClearScaleConfirm(false)
+                    } else {
+                        setShowClearScaleConfirm(true)
                     }
-                    setScalePoints([])
-                    setIsDrawing(false)
-                    setSnapGuides([])
                 }
                 return
             }
@@ -643,7 +648,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             window.removeEventListener('blur', clearModifiers)
             window.removeEventListener('pointerup', dropStuckHighlight)
         }
-    }, [elements, currentPoly, currentRect, tool, setTool, comment, addElement, selectedElement, currentId, removeElement, returnElementObject, setSelectedElement, undo, redo, showPopup, scalePoints])
+    }, [elements, currentPoly, currentRect, tool, setTool, comment, addElement, selectedElement, currentId, removeElement, returnElementObject, setSelectedElement, undo, redo, showPopup, scalePoints, showClearScaleConfirm])
 
     // LATER: move to own component -> sends back null or position object
     useEffect(() => {
@@ -908,11 +913,34 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     }, [scalePoints, zoom])
 
     const handleRecalibrateScale = useCallback(() => {
-        if (!confirmClearScalePoints(scalePoints, window.confirm)) return
+        if (scalePoints.length < 2) {
+            setScalePoints([])
+            setIsDrawing(false)
+            setSnapGuides([])
+            setShowClearScaleConfirm(false)
+            return
+        }
+        setShowClearScaleConfirm(true)
+    }, [scalePoints])
+
+    const handleConfirmClearScale = useCallback(() => {
         setScalePoints([])
         setIsDrawing(false)
         setSnapGuides([])
-    }, [scalePoints])
+        setShowClearScaleConfirm(false)
+    }, [])
+
+    const handleCancelClearScale = useCallback(() => {
+        setShowClearScaleConfirm(false)
+    }, [])
+
+    const handleCancelScalePopup = useCallback(() => {
+        setShowPopup(false)
+        setScalePoints([])
+        setIsDrawing(false)
+        setSnapGuides([])
+        setShowClearScaleConfirm(false)
+    }, [])
  
     useLayoutEffect(() => {
         // TODO: render selectedElement
@@ -2540,7 +2568,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
   return (
   <>
     {showPopup && (
-        <ScalePopup handleScaleInput={handleScaleInput} />
+        <ScalePopup handleScaleInput={handleScaleInput} onCancel={handleCancelScalePopup} />
       )}   
     <Gridlines zoom={zoom} pixelsPerMesh={pixelsPerMesh} dimensions={dimensions} hasScale={hasScale}/>
     {/* fdrobot should be on top of everything else */}
@@ -2601,7 +2629,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
           }
       }}
       />
-      {tool === 'scale' && !showPopup && scalePoints.length === 2 && (
+      {tool === 'scale' && !showPopup && (
         <div
           data-testid="scale-qa-bar"
           style={{
@@ -2615,48 +2643,118 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             gap: 10,
             background: 'rgba(15, 23, 42, 0.94)',
             color: '#f8fafc',
-            border: '1px solid #38bdf8',
+            border: showClearScaleConfirm && scalePoints.length >= 2 ? '1px solid #f87171' : '1px solid #38bdf8',
             borderRadius: 9999,
             padding: '6px 14px',
             boxShadow: '0 4px 14px rgba(0,0,0,0.25)',
             fontSize: 13,
           }}
         >
-          <span style={{ fontWeight: 600 }}>
-            Scale: {formatScaleSpanLabel(scalePoints, pixelsPerMesh, hasScale)}
-          </span>
-          <button
-            type="button"
-            onClick={handleJumpToScalePoints}
-            style={{
-              background: '#0284c7',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: 9999,
-              padding: '4px 10px',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            Jump to points
-          </button>
-          <button
-            type="button"
-            onClick={handleRecalibrateScale}
-            style={{
-              background: 'transparent',
-              color: '#fca5a5',
-              border: '1px solid #f87171',
-              borderRadius: 9999,
-              padding: '4px 10px',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            Recalibrate
-          </button>
+          {showClearScaleConfirm && scalePoints.length >= 2 ? (
+            <>
+              <span style={{ fontWeight: 600, color: '#fecaca' }}>
+                Remove current scale points?
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelClearScale}
+                style={{
+                  background: 'transparent',
+                  color: '#e2e8f0',
+                  border: '1px solid #64748b',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmClearScale}
+                style={{
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Clear &amp; Recalibrate
+              </button>
+            </>
+          ) : scalePoints.length === 2 ? (
+            <>
+              <span style={{ fontWeight: 600 }}>
+                Scale: {formatScaleSpanLabel(scalePoints, pixelsPerMesh, hasScale)}
+              </span>
+              <button
+                type="button"
+                onClick={handleJumpToScalePoints}
+                style={{
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Jump to points
+              </button>
+              <button
+                type="button"
+                onClick={handleRecalibrateScale}
+                style={{
+                  background: 'transparent',
+                  color: '#fca5a5',
+                  border: '1px solid #f87171',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Recalibrate (Esc)
+              </button>
+            </>
+          ) : scalePoints.length === 1 ? (
+            <>
+              <span style={{ fontWeight: 600 }}>
+                Click second point
+              </span>
+              <button
+                type="button"
+                onClick={handleRecalibrateScale}
+                style={{
+                  background: 'transparent',
+                  color: '#e2e8f0',
+                  border: '1px solid #64748b',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Restart (Esc)
+              </button>
+            </>
+          ) : (
+            <span style={{ fontWeight: 600 }}>
+              {hasScale
+                ? 'Scale calibrated — click two points to recalibrate'
+                : 'Scale: Click two points of known length'}
+            </span>
+          )}
         </div>
       )}
       {tool === 'scale' && !showPopup && scalePoints.length < 2 && guideLine && (
