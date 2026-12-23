@@ -21,6 +21,7 @@ import { CSVLink } from 'react-csv'
 import useStore from '../store/useStore'
 import { calcDistance } from '@/utils/helperFunctions'
 import { computeShaftRect } from '@/utils/shaftGeometry'
+import { getLandingBounds } from '@/utils/landingGeometry'
 import { computeAutoSprinklerPositions, shouldShowAutoSprinklers } from '@/utils/autoSprinklers'
 import { computeTimeEqLabels } from '@/utils/timeEqLabels'
 import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, projectSpanOntoWall, baysCoveredBySpan, polylineLength, pointAtDistanceAlong, splitIntoElevations, pointToPolylineDistance } from '@/utils/efsViewFactor'
@@ -1468,9 +1469,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     const isHighlighted = highlightedLandingId === element.id
                     const role = landingRoles[element.id]
                     if (isHighlighted || role) {
-                        const pts = element.points
-                        const cx = (pts[0].x + pts[1].x) / 2
-                        const cy = (pts[0].y + pts[1].y) / 2
+                        const { cx, cy } = getLandingBounds(element)
                         if (isHighlighted) {
                             context.beginPath()
                             context.arc(cx, cy, 20, 0, Math.PI * 2)
