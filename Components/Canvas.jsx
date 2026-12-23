@@ -27,6 +27,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
+import { formatScaleSpanLabel, computeScaleJumpScroll, confirmClearScalePoints } from '@/utils/scaleQa'
 import { get } from 'http'
 
 /**
@@ -539,6 +540,9 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             if (action.type === 'restartScale') {
                 if (!showPopup) {
                     e.preventDefault()
+                    if (!confirmClearScalePoints(scalePoints, window.confirm)) {
+                        return
+                    }
                     setScalePoints([])
                     setIsDrawing(false)
                     setSnapGuides([])
@@ -639,7 +643,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             window.removeEventListener('blur', clearModifiers)
             window.removeEventListener('pointerup', dropStuckHighlight)
         }
-    }, [elements, currentPoly, currentRect, tool, setTool, comment, addElement, selectedElement, currentId, removeElement, returnElementObject, setSelectedElement, undo, redo, showPopup])
+    }, [elements, currentPoly, currentRect, tool, setTool, comment, addElement, selectedElement, currentId, removeElement, returnElementObject, setSelectedElement, undo, redo, showPopup, scalePoints])
 
     // LATER: move to own component -> sends back null or position object
     useEffect(() => {
@@ -879,6 +883,36 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         }
         deltaGridlines(temp, 'polyline')
     }
+
+    const handleJumpToScalePoints = useCallback(() => {
+        const canvas = canvasRef.current
+        if (!canvas) return
+        let container = canvas.parentElement
+        while (container && container !== document.body) {
+            const style = window.getComputedStyle(container)
+            if (/(auto|scroll)/.test(`${style.overflow}${style.overflowX}${style.overflowY}`)) {
+                break
+            }
+            container = container.parentElement
+        }
+        if (!container) container = canvas.parentElement
+        if (!container) return
+        const target = computeScaleJumpScroll(scalePoints, zoom, container.clientWidth, container.clientHeight)
+        if (!target) return
+        if (typeof container.scrollTo === 'function') {
+            container.scrollTo({ left: target.scrollLeft, top: target.scrollTop, behavior: 'smooth' })
+        } else {
+            container.scrollLeft = target.scrollLeft
+            container.scrollTop = target.scrollTop
+        }
+    }, [scalePoints, zoom])
+
+    const handleRecalibrateScale = useCallback(() => {
+        if (!confirmClearScalePoints(scalePoints, window.confirm)) return
+        setScalePoints([])
+        setIsDrawing(false)
+        setSnapGuides([])
+    }, [scalePoints])
  
     useLayoutEffect(() => {
         // TODO: render selectedElement
@@ -1499,6 +1533,36 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         // committed obstruction line.
         if (tool === 'scale' && scalePoints.length === 2) {
             drawPolyline(scalePoints, context, 'scale')
+            const scaleLabel = formatScaleSpanLabel(scalePoints, pixelsPerMesh, hasScale)
+            if (scaleLabel) {
+                const midX = (scalePoints[0].x + scalePoints[1].x) / 2
+                const midY = (scalePoints[0].y + scalePoints[1].y) / 2
+                const labelY = Math.max(16, midY - 18)
+                context.save()
+                context.font = '600 12px sans-serif'
+                const textWidth = context.measureText(scaleLabel).width
+                const padX = 8
+                const boxW = textWidth + padX * 2
+                const boxH = 22
+                const boxX = midX - boxW / 2
+                const boxY = labelY - boxH / 2
+                context.fillStyle = 'rgba(15, 23, 42, 0.9)'
+                context.strokeStyle = '#38bdf8'
+                context.lineWidth = 1.5
+                context.beginPath()
+                if (typeof context.roundRect === 'function') {
+                    context.roundRect(boxX, boxY, boxW, boxH, 6)
+                } else {
+                    context.rect(boxX, boxY, boxW, boxH)
+                }
+                context.fill()
+                context.stroke()
+                context.fillStyle = '#f8fafc'
+                context.textAlign = 'center'
+                context.textBaseline = 'middle'
+                context.fillText(scaleLabel, midX, labelY)
+                context.restore()
+            }
         }
         if (isDrawing) {
             if (tool === 'polyline') {
@@ -1716,7 +1780,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, hasScale, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
@@ -2537,6 +2601,64 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
           }
       }}
       />
+      {tool === 'scale' && !showPopup && scalePoints.length === 2 && (
+        <div
+          data-testid="scale-qa-bar"
+          style={{
+            position: 'fixed',
+            top: 72,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 30,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            background: 'rgba(15, 23, 42, 0.94)',
+            color: '#f8fafc',
+            border: '1px solid #38bdf8',
+            borderRadius: 9999,
+            padding: '6px 14px',
+            boxShadow: '0 4px 14px rgba(0,0,0,0.25)',
+            fontSize: 13,
+          }}
+        >
+          <span style={{ fontWeight: 600 }}>
+            Scale: {formatScaleSpanLabel(scalePoints, pixelsPerMesh, hasScale)}
+          </span>
+          <button
+            type="button"
+            onClick={handleJumpToScalePoints}
+            style={{
+              background: '#0284c7',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 9999,
+              padding: '4px 10px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Jump to points
+          </button>
+          <button
+            type="button"
+            onClick={handleRecalibrateScale}
+            style={{
+              background: 'transparent',
+              color: '#fca5a5',
+              border: '1px solid #f87171',
+              borderRadius: 9999,
+              padding: '4px 10px',
+              fontSize: 12,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Recalibrate
+          </button>
+        </div>
+      )}
       {tool === 'scale' && !showPopup && scalePoints.length < 2 && guideLine && (
         <div
           role="status"
