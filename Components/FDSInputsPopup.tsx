@@ -2,6 +2,7 @@ import useStore from '../store/useStore'
 import { defaultDoorTimings } from '../store/useStore'
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { computeCenterlinePoints, findCorridorObstruction, computeStairSensorPositions } from '../utils/corridorCenterline'
+import { getLandingBounds } from '../utils/landingGeometry'
 import { findEnclosedRegions } from '../utils/findEnclosedRegions'
 import { runFsaPathfinding } from '../utils/fsaPathfinding'
 // @ts-ignore — JS component, no type declarations
@@ -996,12 +997,10 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
 
         let orientation: 'horizontal' | 'vertical' | null = null
         if (floorLanding && halfLanding) {
-            const floorCx = (floorLanding.points[0].x + floorLanding.points[1].x) / 2
-            const floorCy = (floorLanding.points[0].y + floorLanding.points[1].y) / 2
-            const halfCx = (halfLanding.points[0].x + halfLanding.points[1].x) / 2
-            const halfCy = (halfLanding.points[0].y + halfLanding.points[1].y) / 2
-            const dx = Math.abs(floorCx - halfCx)
-            const dy = Math.abs(floorCy - halfCy)
+            const floorBounds = getLandingBounds(floorLanding)
+            const halfBounds = getLandingBounds(halfLanding)
+            const dx = Math.abs(floorBounds.cx - halfBounds.cx)
+            const dy = Math.abs(floorBounds.cy - halfBounds.cy)
             orientation = dx > dy ? 'horizontal' : 'vertical'
         }
 
@@ -1132,7 +1131,7 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                 <h2 className="text-lg font-bold mb-2">Stair Landing Assignment</h2>
                 {landingElements.length < 2 ? (
                     <p className="text-sm text-amber-600 mb-3">
-                        Draw at least 2 landing rectangles on the canvas using the &quot;Stair Landing&quot; tool.
+                        Draw at least 2 landings on the canvas using &quot;Stair Landing&quot; or &quot;Stair Landing (Poly)&quot;.
                     </p>
                 ) : (
                     <>

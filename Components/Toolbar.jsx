@@ -312,18 +312,27 @@ const [errorList, setErrorList] = useState(defaultErrorList)
                 }}
                 />
                 <label htmlFor="rectangle">Stair Mesh</label> 
-                {/* stair landing */}
+                {/* stair landing (rect + poly) */}
                 <input
                 type="radio"
                 id="landing"
                 checked={tool === "rect" && comment=== "landing"}
                 onChange={() => {
-                    // TODO: add landing tool/comment?
                     setTool("rect") 
                     setComment("landing")
                 }}
                 />
-                <label htmlFor="rectangle">Stair Landing</label>
+                <label htmlFor="landing">Stair Landing</label>
+                <input
+                type="radio"
+                id="landingPoly"
+                checked={tool === "polyline" && comment === "landing"}
+                onChange={() => {
+                    setTool("polyline")
+                    setComment("landing")
+                }}
+                />
+                <label htmlFor="landingPoly">Stair Landing (Poly)</label>
                 {/* Inlet */}
                 <input type="radio"
                 id="inlet"

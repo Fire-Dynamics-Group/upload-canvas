@@ -1,3 +1,5 @@
+import { getLandingBounds } from './landingGeometry'
+
 /**
  * Sort orthogonal polygon vertices into perimeter (winding) order.
  * Builds an edge adjacency graph: vertices sharing the same x form vertical
@@ -662,10 +664,9 @@ export function computeStairSensorPositions(stairDoor, stairPolyPoints, landing,
         : (p0.y + p1.y) / 2
     const doorNonExpand = expandIsX ? p0.y : p0.x
 
-    // Landing center along non-expand axis
-    const landingCenter = expandIsX
-        ? (landing.points[0].y + landing.points[1].y) / 2
-        : (landing.points[0].x + landing.points[1].x) / 2
+    // Landing center along non-expand axis (supports rect and polygonal landings)
+    const lBounds = getLandingBounds(landing)
+    const landingCenter = expandIsX ? lBounds.cy : lBounds.cx
 
     // Direction into stair: from door toward landing
     const direction = landingCenter > doorNonExpand ? 1 : -1
