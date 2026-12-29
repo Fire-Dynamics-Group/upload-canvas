@@ -838,15 +838,10 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 setGuideLine(guideLine)
                 setSnapGuides(snapGuides)
             } else if (tool === 'measure') {
-            let newP = canvasPoint(event, canvasRef.current)
-            if ((event.ctrlKey || isCtrlPressed) && measurePoints.length === 1) {
-                newP = snapVertexOrtho(newP, measurePoints[0])
-            }
-            newP = snapVertexWithPointPriority(newP).point
-            setMeasurePoints((prev) => (prev.length === 1 ? [prev[0], newP] : [newP]))
-            setGuideLine(null)
-            setSnapGuides([])
-        } else if (tool === 'scale') {
+                const { guideLine, snapGuides } = computeHoverFromCursor(raw, measurePoints.length === 1 ? measurePoints : [])
+                setGuideLine(guideLine)
+                setSnapGuides(snapGuides)
+            } else if (tool === 'scale') {
                 const { guideLine, snapGuides } = computeScaleHoverFromCursor(raw, event.ctrlKey)
                 setGuideLine(guideLine)
                 setSnapGuides(snapGuides)
@@ -1523,16 +1518,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         if (isDrawing) {
             if (tool === 'polyline') {
                 drawPolyAndGuide(currentPoly, comment, context)
-            } else if (tool === 'measure') {
-            let newP = canvasPoint(event, canvasRef.current)
-            if ((event.ctrlKey || isCtrlPressed) && measurePoints.length === 1) {
-                newP = snapVertexOrtho(newP, measurePoints[0])
-            }
-            newP = snapVertexWithPointPriority(newP).point
-            setMeasurePoints((prev) => (prev.length === 1 ? [prev[0], newP] : [newP]))
-            setGuideLine(null)
-            setSnapGuides([])
-        } else if (tool === 'scale') {
+            } else if (tool === 'scale') {
                 drawPolyAndGuide(scalePoints, tool, context)
             } else if (tool === 'point') {
                 drawPolyline(currentPoint, context, comment)
@@ -2404,7 +2390,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             if ((event.ctrlKey || isCtrlPressed) && measurePoints.length === 1) {
                 newP = snapVertexOrtho(newP, measurePoints[0])
             }
-            newP = snapVertexWithPointPriority(newP).point
+            newP = snapVertexWithPointPriority(newP, null, measurePoints.length === 1 ? measurePoints : [], isShiftPressed)
             setMeasurePoints((prev) => (prev.length === 1 ? [prev[0], newP] : [newP]))
             setGuideLine(null)
             setSnapGuides([])
