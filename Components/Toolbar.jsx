@@ -481,6 +481,16 @@ const [errorList, setErrorList] = useState(defaultErrorList)
             }}
           />
           <label htmlFor="scale">Scale</label>
+          <input
+            type="radio"
+            id="measure"
+            checked={tool === "measure"}
+            onChange={() => {
+              setTool("measure")
+              setComment("measure")
+            }}
+          />
+          <label htmlFor="measure">Measure</label>
           {/* non stair obstructions — not an EFS concept (a wall is drawn with the Wall tool) */}
           { currentMode !== 'efs' && <>
           <input type="radio" id="line"
