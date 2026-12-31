@@ -3,7 +3,7 @@ import { defaultDoorTimings } from '../store/useStore'
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { computeCenterlinePoints, findCorridorObstruction, computeStairSensorPositions } from '../utils/corridorCenterline'
 import { findEnclosedRegions } from '../utils/findEnclosedRegions'
-import { runFsaPathfinding } from '../utils/fsaPathfinding'
+import { runFsaAcrossZones } from '../utils/fsaPathfinding'
 // @ts-ignore — JS component, no type declarations
 import SidePanel from './SidePanel'
 
@@ -904,15 +904,14 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                                 x: (strDoor.points[0].x + strDoor.points[1].x) / 2 / pxPerM,
                                 y: (strDoor.points[0].y + strDoor.points[1].y) / 2 / pxPerM,
                             }
-                            // Use zone polygon for FSA pathfinding when available
-                            const fsaPolyPx = sensorsEnabledZones.length > 0
-                                ? (sensorsEnabledZones[0] as any).points
-                                : (corridor as any).points
-                            const corridorVerticesM = fsaPolyPx.map((p: any) => ({
-                                x: p.x / pxPerM,
-                                y: p.y / pxPerM,
-                            }))
-                            const fsaResult = runFsaPathfinding(startM, endM, corridorVerticesM)
+                            // Try configured zones first, then full corridor polygon if route spans multiple zones
+                            const fsaResult = runFsaAcrossZones(
+                                startM,
+                                endM,
+                                sensorsEnabledZones,
+                                (corridor as any).points,
+                                pxPerM
+                            )
                             if (fsaResult) {
                                 const placedDistances: number[] = []
                                 for (const [dist, loc] of Object.entries(fsaResult.sensorLocations) as any) {
