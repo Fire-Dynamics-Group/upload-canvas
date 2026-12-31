@@ -1228,26 +1228,31 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         const extractElements = elements.filter(el => el.comments === 'extract')
         const inletElements = elements.filter(el => el.comments === 'inlet')
 
-        // all historical elements
-        // later have different logic for different line types
+        // Pass 1: draw 0.2m real-width wall footprints underneath all other elements
+        if (showRealWidths && currentMode === 'fdsGen') {
+            const wtPx = hasScale ? pixelsPerMesh * 2 : 6
+            elements.forEach(element => {
+                if ((element.type == 'polyline' || element.type == 'scale') && (element.comments === 'obstruction' || element.comments === 'stairObstruction')) {
+                    const wallBoxes = computeRealWidthWallBoxes(element.points, wtPx)
+                    context.save()
+                    context.fillStyle = element.comments === 'stairObstruction' ? 'rgba(20, 184, 166, 0.28)' : 'rgba(0, 128, 0, 0.28)'
+                    context.strokeStyle = elementConfig[element.comments] || 'green'
+                    context.lineWidth = 1.5
+                    for (const box of wallBoxes) {
+                        context.fillRect(box.x, box.y, box.width, box.height)
+                        context.strokeRect(box.x, box.y, box.width, box.height)
+                    }
+                    context.restore()
+                }
+            })
+        }
+
+        // Pass 2: all historical elements drawn above real-width footprints
         elements.forEach(element => {
             if (!selectedElement ||selectedElement && element.id != selectedElement.id) { // if element is selected -> include in current poly etc
 
                 // later access comment -> different line colour etc
                 if (element.type == 'polyline' || element.type == 'scale') {   
-                    if (showRealWidths && currentMode === 'fdsGen' && (element.comments === 'obstruction' || element.comments === 'stairObstruction')) {
-                        const wtPx = hasScale ? pixelsPerMesh * 2 : 6
-                        const wallBoxes = computeRealWidthWallBoxes(element.points, wtPx)
-                        context.save()
-                        context.fillStyle = element.comments === 'stairObstruction' ? 'rgba(20, 184, 166, 0.28)' : 'rgba(0, 128, 0, 0.28)'
-                        context.strokeStyle = elementConfig[element.comments] || 'green'
-                        context.lineWidth = 1.5
-                        for (const box of wallBoxes) {
-                            context.fillRect(box.x, box.y, box.width, box.height)
-                            context.strokeRect(box.x, box.y, box.width, box.height)
-                        }
-                        context.restore()
-                    }
                     drawPolyline(element.points, context, element.comments)
                 } else if (element.type == 'rect') {
                     drawRect(element.points, context, element.comments)
