@@ -10,7 +10,8 @@ import {sendFdsData} from './ApiCalls'
 import { generateFdsCode } from '@/utils/generateFds'
 import { computeAutoSprinklerPositions } from '@/utils/autoSprinklers'
 import { computeCenterlinePoints, findCorridorObstruction, computeStairSensorPositions } from '@/utils/corridorCenterline'
-import { runFsaPathfinding } from '@/utils/fsaPathfinding'
+import { runFsaAcrossZones } from '@/utils/fsaPathfinding'
+import { FDS_VISIBILITY_CATEGORIES } from '@/utils/fdsVisibility'
 
 import { useState } from 'react';
 import ErrorPopup from './ErrorPopup';
@@ -90,6 +91,12 @@ const Toolbar = ({setShowModePopup}) => {
 
     const [showFireInputsPopup, setShowFireInputsPopup] = useState(false)
     const [showFDSInputsPopup, setShowFDSInputsPopup] = useState(false)
+    const [showLayersMenu, setShowLayersMenu] = useState(false)
+    const fdsHiddenCategories = useStore((state) => state.fdsHiddenCategories)
+    const fdsIsolatedCategory = useStore((state) => state.fdsIsolatedCategory)
+    const toggleFdsCategoryHidden = useStore((state) => state.toggleFdsCategoryHidden)
+    const setFdsIsolatedCategory = useStore((state) => state.setFdsIsolatedCategory)
+    const resetFdsVisibility = useStore((state) => state.resetFdsVisibility)
     const showEfsPopup = useStore((state) => state.efsPopupOpen)
     const setShowEfsPopup = useStore((state) => state.setEfsPopupOpen)
 
@@ -231,9 +238,7 @@ const [errorList, setErrorList] = useState(defaultErrorList)
                     const pxPerM = pixelsPerMesh * 10
                     const startM = { x: (aptDoor.points[0].x + aptDoor.points[1].x) / 2 / pxPerM, y: (aptDoor.points[0].y + aptDoor.points[1].y) / 2 / pxPerM }
                     const endM = { x: (strDoor.points[0].x + strDoor.points[1].x) / 2 / pxPerM, y: (strDoor.points[0].y + strDoor.points[1].y) / 2 / pxPerM }
-                    const fsaPolyPx = sensorsEnabledZones.length > 0 ? sensorsEnabledZones[0].points : corridor.points
-                    const corridorVerticesM = fsaPolyPx.map(p => ({ x: p.x / pxPerM, y: p.y / pxPerM }))
-                    const fsaResult = runFsaPathfinding(startM, endM, corridorVerticesM)
+                    const fsaResult = runFsaAcrossZones(startM, endM, sensorsEnabledZones, corridor.points, pxPerM)
                     if (fsaResult) {
                         for (const [dist, loc] of Object.entries(fsaResult.sensorLocations)) {
                             fsaPoints.push({ x: Math.round(loc.x * pxPerM), y: Math.round(loc.y * pxPerM), fsaDistance: Number(dist) })
@@ -596,6 +601,60 @@ const [errorList, setErrorList] = useState(defaultErrorList)
             >
             Real Widths
           </button>
+          <div className="relative inline-block">
+            <button
+              onClick={() => setShowLayersMenu((v) => !v)}
+              className={`font-medium rounded-lg text-sm px-3 py-0.1 mr-2 mb-2 focus:outline-none ${
+                fdsIsolatedCategory || fdsHiddenCategories.length > 0
+                  ? 'bg-purple-600 text-white hover:bg-purple-700'
+                  : 'bg-gray-600 text-white hover:bg-gray-700'
+              }`}
+              type="button"
+            >
+              Layers{fdsIsolatedCategory ? ` (${fdsIsolatedCategory})` : fdsHiddenCategories.length > 0 ? ` (${fdsHiddenCategories.length} hidden)` : ''}
+            </button>
+            {showLayersMenu && (
+              <div className="absolute bottom-full right-0 mb-2 w-64 bg-white text-black rounded-lg shadow-xl border border-gray-200 p-3 z-50">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-bold text-xs uppercase tracking-wide text-gray-600">FDS Layers</span>
+                  <button
+                    type="button"
+                    onClick={resetFdsVisibility}
+                    className="text-xs text-blue-600 hover:underline"
+                  >
+                    Show All
+                  </button>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  {FDS_VISIBILITY_CATEGORIES.map((cat) => {
+                    const isIsolated = fdsIsolatedCategory === cat.key
+                    const isVisible = fdsIsolatedCategory ? isIsolated : !fdsHiddenCategories.includes(cat.key)
+                    return (
+                      <div key={cat.key} className="flex items-center justify-between text-sm">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isVisible}
+                            onChange={() => toggleFdsCategoryHidden(cat.key)}
+                          />
+                          <span>{cat.label}</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setFdsIsolatedCategory(cat.key)}
+                          className={`text-xs px-1.5 py-0.5 rounded ${
+                            isIsolated ? 'bg-purple-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                          }`}
+                        >
+                          {isIsolated ? 'Isolated' : 'Only'}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
             </>
             }
 

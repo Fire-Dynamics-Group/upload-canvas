@@ -3,7 +3,8 @@ import { defaultDoorTimings } from '../store/useStore'
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { computeCenterlinePoints, findCorridorObstruction, computeStairSensorPositions } from '../utils/corridorCenterline'
 import { findEnclosedRegions } from '../utils/findEnclosedRegions'
-import { runFsaPathfinding } from '../utils/fsaPathfinding'
+import { getDoorLeakageSideInfo } from '../utils/doorLeakageSide'
+import { runFsaAcrossZones } from '../utils/fsaPathfinding'
 // @ts-ignore — JS component, no type declarations
 import SidePanel from './SidePanel'
 
@@ -720,6 +721,21 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                                                 />
                                                 <span className="text-sm">Both sides (two vents)</span>
                                             </label>
+                                            {!doorLeakageConfig[door.id]?.bothSides && (
+                                                <div className="flex items-center justify-between gap-2 mt-1 text-xs text-gray-700">
+                                                    <span>
+                                                        Vent side: <strong>{getDoorLeakageSideInfo(door, doorLeakageConfig[door.id])?.sideLabel}</strong>
+                                                    </span>
+                                                    <label className="flex items-center gap-1 cursor-pointer">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={Boolean(doorLeakageConfig[door.id]?.flipSide)}
+                                                            onChange={(e) => handleLeakageConfigChange(door.id, 'flipSide', e.target.checked)}
+                                                        />
+                                                        <span>Flip side</span>
+                                                    </label>
+                                                </div>
+                                            )}
                                         </>
                                     ) : (
                                         <>
@@ -750,6 +766,21 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                                                         />
                                                         <span className="text-sm">Both sides (two vents)</span>
                                                     </label>
+                                                    {!doorLeakageConfig[door.id]?.bothSides && (
+                                                        <div className="flex items-center justify-between gap-2 mt-1 text-xs text-gray-700">
+                                                            <span>
+                                                                Vent side: <strong>{getDoorLeakageSideInfo(door, doorLeakageConfig[door.id])?.sideLabel}</strong>
+                                                            </span>
+                                                            <label className="flex items-center gap-1 cursor-pointer">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={Boolean(doorLeakageConfig[door.id]?.flipSide)}
+                                                                    onChange={(e) => handleLeakageConfigChange(door.id, 'flipSide', e.target.checked)}
+                                                                />
+                                                                <span>Flip side</span>
+                                                            </label>
+                                                        </div>
+                                                    )}
                                                 </>
                                             )}
                                         </>
@@ -904,15 +935,14 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
                                 x: (strDoor.points[0].x + strDoor.points[1].x) / 2 / pxPerM,
                                 y: (strDoor.points[0].y + strDoor.points[1].y) / 2 / pxPerM,
                             }
-                            // Use zone polygon for FSA pathfinding when available
-                            const fsaPolyPx = sensorsEnabledZones.length > 0
-                                ? (sensorsEnabledZones[0] as any).points
-                                : (corridor as any).points
-                            const corridorVerticesM = fsaPolyPx.map((p: any) => ({
-                                x: p.x / pxPerM,
-                                y: p.y / pxPerM,
-                            }))
-                            const fsaResult = runFsaPathfinding(startM, endM, corridorVerticesM)
+                            // Try configured zones first, then full corridor polygon if route spans multiple zones
+                            const fsaResult = runFsaAcrossZones(
+                                startM,
+                                endM,
+                                sensorsEnabledZones,
+                                (corridor as any).points,
+                                pxPerM
+                            )
                             if (fsaResult) {
                                 const placedDistances: number[] = []
                                 for (const [dist, loc] of Object.entries(fsaResult.sensorLocations) as any) {
