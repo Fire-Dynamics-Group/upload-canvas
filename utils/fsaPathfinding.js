@@ -290,3 +290,30 @@ export function runFsaPathfinding(startPoint, endPoint, corridorVertices, option
         maxDistance: Math.round(maxDistance * 1000) / 1000,
     }
 }
+
+/**
+ * Run FSA pathfinding across configured zones, falling back to the full corridor
+ * polygon when the route spans multiple zones (e.g. corridor + lobby).
+ */
+export function runFsaAcrossZones(startM, endM, sensorsEnabledZones, corridorPoints, pxPerM) {
+    const candidates = []
+    if (Array.isArray(sensorsEnabledZones)) {
+        for (const zone of sensorsEnabledZones) {
+            if (zone?.points?.length >= 3) {
+                candidates.push(zone.points)
+            }
+        }
+    }
+    if (Array.isArray(corridorPoints) && corridorPoints.length >= 3) {
+        candidates.push(corridorPoints)
+    }
+
+    for (const polyPx of candidates) {
+        const verticesM = polyPx.map(p => ({ x: p.x / pxPerM, y: p.y / pxPerM }))
+        const result = runFsaPathfinding(startM, endM, verticesM)
+        if (result && Object.keys(result.sensorLocations || {}).length > 0) {
+            return result
+        }
+    }
+    return null
+}
