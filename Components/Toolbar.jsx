@@ -8,6 +8,7 @@ import EfsPopup from './EfsPopup'
 import EfsWorkspaceTools from './EfsWorkspaceTools'
 import {sendFdsData} from './ApiCalls'
 import { generateFdsCode } from '@/utils/generateFds'
+import { getSensorStaleStatus } from '@/utils/sensorStaleness'
 import { computeAutoSprinklerPositions } from '@/utils/autoSprinklers'
 import { computeCenterlinePoints, findCorridorObstruction, computeStairSensorPositions } from '@/utils/corridorCenterline'
 import { runFsaPathfinding } from '@/utils/fsaPathfinding'
@@ -245,11 +246,18 @@ const [errorList, setErrorList] = useState(defaultErrorList)
         }
       }
 
+      const [showStaleSensorsPrompt, setShowStaleSensorsPrompt] = useState(false)
+      const sensorInputSignature = useStore((state) => state.sensorInputSignature)
+
       function handleFDSClick() {
+        const staleStatus = getSensorStaleStatus({ elements, zoneConfig, doorRoles, sensorInputSignature })
+        if (staleStatus.isStale) {
+          setShowStaleSensorsPrompt(true)
+          return
+        }
         // Generate (downloads test.fds as before) and capture the returned text
         // into the store so the 3D / FDS-code view tabs reflect it. All inputs
         // are read off the store inside generateFdsCode — see utils/generateFds.js.
-        // (Sensors should already be computed via the Regen Sensors button.)
         generateFdsCode({ download: true })
       }
 
@@ -587,6 +595,52 @@ const [errorList, setErrorList] = useState(defaultErrorList)
 
           </div>
 
+    {showStaleSensorsPrompt && (
+      <div
+        data-testid="stale-sensors-prompt"
+        className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-50 z-50"
+      >
+        <div className="bg-white text-black rounded-lg shadow-xl p-5 max-w-md w-full mx-4">
+          <h3 className="text-base font-bold mb-2">Sensors may be out of date</h3>
+          <p className="text-sm text-gray-700 mb-4">
+            {getSensorStaleStatus({ elements, zoneConfig, doorRoles, sensorInputSignature }).reason === 'missing_zone_labels'
+              ? 'Some placed sensors are missing zone labels, which can cause Lobby or Stair devices to export as corridor.'
+              : 'Zone names, door roles, or geometry changed since sensors were generated.'}{' '}
+            Would you like to regenerate sensors before exporting?
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowStaleSensorsPrompt(false)}
+              className="px-3 py-1.5 text-sm rounded border border-gray-300 text-gray-700 hover:bg-gray-100"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowStaleSensorsPrompt(false)
+                generateFdsCode({ download: true })
+              }}
+              className="px-3 py-1.5 text-sm rounded border border-amber-500 text-amber-800 hover:bg-amber-50"
+            >
+              Export as shown
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowStaleSensorsPrompt(false)
+                generateSensors()
+                generateFdsCode({ download: true })
+              }}
+              className="px-3 py-1.5 text-sm rounded bg-blue-600 text-white hover:bg-blue-700 font-medium"
+            >
+              Regenerate &amp; Export
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     </>
     );
   };
