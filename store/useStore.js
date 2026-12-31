@@ -195,6 +195,10 @@ const useStore = create(persist((set, get) => {
         zoneConfig: {},
         sliceZHeight: 2.0, // Z slice height above fire floor (m)
 
+        // Ephemeral 2D canvas layer visibility / isolation for FDS mode (not persisted to FDS gen)
+        fdsHiddenCategories: [],
+        fdsIsolatedCategory: null,
+
         // --- View tabs (2D draw / 3D model / FDS code) ---
         // Both the 3D view and the FDS-code view are derived from the FDS text
         // the backend returns (`fdsCode`), so they show ground truth — what FDS
@@ -632,6 +636,20 @@ const useStore = create(persist((set, get) => {
         setIncludeSensors: (newVal) => set(() => ({
             includeSensors: newVal
         })),
+        toggleFdsCategoryHidden: (category) => set((state) => {
+            const exists = state.fdsHiddenCategories.includes(category)
+            const nextHidden = exists
+                ? state.fdsHiddenCategories.filter((c) => c !== category)
+                : [...state.fdsHiddenCategories, category]
+            return { fdsHiddenCategories: nextHidden, fdsIsolatedCategory: null }
+        }),
+        setFdsIsolatedCategory: (category) => set((state) => ({
+            fdsIsolatedCategory: state.fdsIsolatedCategory === category ? null : category,
+        })),
+        resetFdsVisibility: () => set(() => ({
+            fdsHiddenCategories: [],
+            fdsIsolatedCategory: null,
+        })),
         setCorridorSensorHeights: (newVal) => set(() => ({
             corridorSensorHeights: newVal
         })),
@@ -772,6 +790,8 @@ const useStore = create(persist((set, get) => {
                 efsColumnsByElev: {},
                 efsSelectedColumns: null,
                 efsRegionConfig: {},
+                fdsHiddenCategories: [],
+                fdsIsolatedCategory: null,
         // EFS report-image display options (canvas overlay visibility & line widths).
         efsShowScaleGrid: true,
         efsShowDistanceArrows: true,

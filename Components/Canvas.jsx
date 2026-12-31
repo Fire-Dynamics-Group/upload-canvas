@@ -21,6 +21,7 @@ import { CSVLink } from 'react-csv'
 import useStore from '../store/useStore'
 import { calcDistance } from '@/utils/helperFunctions'
 import { computeShaftRect } from '@/utils/shaftGeometry'
+import { isFdsElementVisible, filterVisibleFdsElements } from '@/utils/fdsVisibility'
 import { computeAutoSprinklerPositions, shouldShowAutoSprinklers } from '@/utils/autoSprinklers'
 import { computeTimeEqLabels } from '@/utils/timeEqLabels'
 import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, projectSpanOntoWall, baysCoveredBySpan, polylineLength, pointAtDistanceAlong, splitIntoElevations, pointToPolylineDistance } from '@/utils/efsViewFactor'
@@ -328,6 +329,8 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const extractConfig = useStore((state) => state.extractConfig)
     const highlightedExtractId = useStore((state) => state.highlightedExtractId)
     const highlightedInletId = useStore((state) => state.highlightedInletId)
+    const fdsHiddenCategories = useStore((state) => state.fdsHiddenCategories)
+    const fdsIsolatedCategory = useStore((state) => state.fdsIsolatedCategory)
     const isSprinklered = useStore((state) => state.isSprinklered)
     const debugRects = useStore((state) => state.debugRects)
     const pixelsPerMesh = useStore((state) => state.pixelsPerMesh)
@@ -1291,6 +1294,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         // all historical elements
         // later have different logic for different line types
         elements.forEach(element => {
+            if (!isFdsElementVisible(element, currentMode, fdsHiddenCategories, fdsIsolatedCategory)) return
             if (!selectedElement ||selectedElement && element.id != selectedElement.id) { // if element is selected -> include in current poly etc
 
                 // later access comment -> different line colour etc
@@ -1808,7 +1812,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, hasScale, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, fdsHiddenCategories, fdsIsolatedCategory, isSprinklered, pixelsPerMesh, hasScale, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
@@ -2307,7 +2311,8 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 }
             }
 
-            const candidates = collectSelectionCandidates(pointer, elements, 40, currentMode)
+            const visibleElements = filterVisibleFdsElements(elements, currentMode, fdsHiddenCategories, fdsIsolatedCategory)
+            const candidates = collectSelectionCandidates(pointer, visibleElements, 40, currentMode)
             if (candidates.length > 0) {
                 if (currentMode === 'efs') useStore.getState().setEfsSelectedColumns(null)
                 const picked = candidates[0]
