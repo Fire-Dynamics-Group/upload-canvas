@@ -3,6 +3,7 @@ import { defaultDoorTimings } from '../store/useStore'
 import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { computeCenterlinePoints, findCorridorObstruction, computeStairSensorPositions } from '../utils/corridorCenterline'
 import { findEnclosedRegions } from '../utils/findEnclosedRegions'
+import { getSensorStaleStatus } from '../utils/sensorStaleness'
 import { runFsaPathfinding } from '../utils/fsaPathfinding'
 // @ts-ignore — JS component, no type declarations
 import SidePanel from './SidePanel'
@@ -191,6 +192,7 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
     // Zone config
     const zoneConfig = useStore((state) => state.zoneConfig)
     const setZoneConfig = useStore((state) => state.setZoneConfig)
+    const sensorInputSignature = useStore((state) => state.sensorInputSignature)
 
     const elements = useStore((state) => state.elements)
     const setSensorTreeElements = useStore((state) => state.setSensorTreeElements)
@@ -947,6 +949,15 @@ const FDSInputsPopup = ({handleUserInput, onClose}) => {
             >
                 Compute Sensor Locations
             </button>
+            {/* @ts-ignore */}
+            {getSensorStaleStatus({ elements, zoneConfig, doorRoles, sensorInputSignature }).isStale && (
+                <div className="mb-3 p-2.5 rounded border border-amber-400 bg-amber-50 text-amber-900 text-xs">
+                    <strong>Sensors may be out of date.</strong>{' '}
+                    {getSensorStaleStatus({ elements, zoneConfig, doorRoles, sensorInputSignature }).reason === 'missing_zone_labels'
+                        ? 'Some sensors are missing zone labels — click Compute Sensor Locations so Lobby, Corridor, and Stair devices are named accurately.'
+                        : 'Zone names, door roles, or geometry changed since sensors were generated — click Compute Sensor Locations to update.'}
+                </div>
+            )}
             {/* @ts-ignore */}
             {elements.filter(el => el.comments === 'sensorTree').length > 0 && (
                 <p className="text-sm text-green-400 mb-4">

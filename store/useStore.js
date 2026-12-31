@@ -7,6 +7,7 @@ import { isDbBacked, MODE_PERSISTENCE, PERSIST_VERSION, migratePersistedState, m
 import { fdsElementSignature } from '../utils/fdsSignature'
 import { elementIsHighlighted } from '../utils/elementIds'
 import { isElementAllowedForMode, sanitizeCommentForMode, sanitizeToolForMode } from '../utils/modeElements'
+import { computeSensorInputSignature } from '../utils/sensorStaleness'
 
 const useStore = create(persist((set, get) => {
     const defaultStairObject = {"fire_floor": 0, "total_floors": 5, "stair_roof_z": 25, "top_storey_height": 21}
@@ -188,6 +189,9 @@ const useStore = create(persist((set, get) => {
 
         // Inlet settings
         inletConfig: {}, // per-inlet: { [inletId]: { type, flowRate, tauV, openingHeight, openingBase } }
+
+        // Fingerprint of inputs when sensorTree/fsaSensor were last generated
+        sensorInputSignature: null,
         highlightedInletId: null,
 
         // Zone assignment: { [elementId]: { type, name, slices, sensors, points } }
@@ -282,7 +286,17 @@ const useStore = create(persist((set, get) => {
                 fsaDistance: pt.fsaDistance, // 2, 4, or 15 metres from apt door
                 id: maxId + 1 + sensorPoints.length + i,
             }))
-            return writeElements(state, [...withoutSensors, ...newSensors, ...newFsa])
+            const hasNewSensors = newSensors.length > 0 || newFsa.length > 0
+            return {
+                ...writeElements(state, [...withoutSensors, ...newSensors, ...newFsa]),
+                sensorInputSignature: hasNewSensors
+                    ? computeSensorInputSignature({
+                        elements: withoutSensors,
+                        zoneConfig: state.zoneConfig,
+                        doorRoles: state.doorRoles,
+                    })
+                    : null,
+            }
         }),
         changeElement: (changedEl) => set((state) => commitElements(
             state,
