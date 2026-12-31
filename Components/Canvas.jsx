@@ -1352,44 +1352,54 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                             const sideInfo = getDoorLeakageSideInfo(element, leakCfg)
                             if (sideInfo) {
                                 context.save()
-                                const stemLen = isHighlighted ? 26 : 16
+                                const dx = pts[1].x - pts[0].x
+                                const dy = pts[1].y - pts[0].y
+                                const segLen = Math.hypot(dx, dy) || 1
+                                const ux = dx / segLen
+                                const uy = dy / segLen
+                                const tailDist = isHighlighted ? 26 : 16
+                                const tValues = segLen >= 36 ? [0.25, 0.5, 0.75] : [0.5]
                                 for (const { nx, ny } of sideInfo.normals) {
-                                    const startX = cx + nx * 4
-                                    const startY = cy + ny * 4
-                                    const tipX = cx + nx * stemLen
-                                    const tipY = cy + ny * stemLen
                                     const px = -ny
                                     const py = nx
-                                    const headBackX = tipX - nx * 6
-                                    const headBackY = tipY - ny * 6
+                                    for (const t of tValues) {
+                                        const ax = pts[0].x + ux * segLen * t
+                                        const ay = pts[0].y + uy * segLen * t
+                                        const tipX = ax + nx * 2
+                                        const tipY = ay + ny * 2
+                                        const tailX = ax + nx * tailDist
+                                        const tailY = ay + ny * tailDist
+                                        const headBackX = tipX + nx * 6
+                                        const headBackY = tipY + ny * 6
 
-                                    // Black halo so arrow stays legible over yellow highlight ring & PDF lines
-                                    context.strokeStyle = 'black'
-                                    context.lineWidth = 5
-                                    context.beginPath()
-                                    context.moveTo(startX, startY)
-                                    context.lineTo(tipX, tipY)
-                                    context.stroke()
+                                        // Black halo for contrast over gridlines and yellow highlight ring
+                                        context.strokeStyle = 'black'
+                                        context.lineWidth = 4.5
+                                        context.beginPath()
+                                        context.moveTo(tailX, tailY)
+                                        context.lineTo(tipX, tipY)
+                                        context.stroke()
 
-                                    // Vivid orange shaft
-                                    context.strokeStyle = '#f97316'
-                                    context.lineWidth = 2.5
-                                    context.beginPath()
-                                    context.moveTo(startX, startY)
-                                    context.lineTo(headBackX, headBackY)
-                                    context.stroke()
+                                        // Vivid orange shaft
+                                        context.strokeStyle = '#f97316'
+                                        context.lineWidth = 2.2
+                                        context.beginPath()
+                                        context.moveTo(tailX, tailY)
+                                        context.lineTo(headBackX, headBackY)
+                                        context.stroke()
 
-                                    // Arrowhead
-                                    context.fillStyle = '#f97316'
-                                    context.strokeStyle = 'black'
-                                    context.lineWidth = 1.5
-                                    context.beginPath()
-                                    context.moveTo(tipX, tipY)
-                                    context.lineTo(headBackX + px * 4.5, headBackY + py * 4.5)
-                                    context.lineTo(headBackX - px * 4.5, headBackY - py * 4.5)
-                                    context.closePath()
-                                    context.fill()
-                                    context.stroke()
+                                        // Arrowhead pointing INTO the door face
+                                        context.fillStyle = '#f97316'
+                                        context.strokeStyle = 'black'
+                                        context.lineWidth = 1.5
+                                        context.beginPath()
+                                        context.moveTo(tipX, tipY)
+                                        context.lineTo(headBackX + px * 4, headBackY + py * 4)
+                                        context.lineTo(headBackX - px * 4, headBackY - py * 4)
+                                        context.closePath()
+                                        context.fill()
+                                        context.stroke()
+                                    }
                                 }
                                 context.restore()
                             }
