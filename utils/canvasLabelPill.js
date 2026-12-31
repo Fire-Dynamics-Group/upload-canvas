@@ -43,3 +43,11 @@ export function getDoorLabelColors(role) {
     if (role === 'leakage') return { borderColor: '#f97316', textColor: '#fdba74' }
     return { borderColor: '#94a3b8', textColor: '#f8fafc' }
 }
+
+export function getDoorRoleLabel(role, leakCfg = {}) {
+    if (role === 'leakage') {
+        return leakCfg?.doorType === 'lift' ? 'Lift' : 'Leakage'
+    }
+    if (role === 'always_open') return 'Always Open'
+    return role ? role.charAt(0).toUpperCase() + role.slice(1) : ''
+}

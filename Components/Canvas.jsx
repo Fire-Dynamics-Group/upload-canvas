@@ -27,7 +27,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
-import { drawCanvasLabelPill, getDoorLabelColors } from '@/utils/canvasLabelPill'
+import { drawCanvasLabelPill, getDoorLabelColors, getDoorRoleLabel } from '@/utils/canvasLabelPill'
 import { get } from 'http'
 
 /**
@@ -323,6 +323,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const currentMode = useStore((state) => state.currentMode)
     const highlightedDoorId = useStore((state) => state.highlightedDoorId)
     const doorRoles = useStore((state) => state.doorRoles)
+    const doorLeakageConfig = useStore((state) => state.doorLeakageConfig)
     const highlightedLandingId = useStore((state) => state.highlightedLandingId)
     const landingRoles = useStore((state) => state.landingRoles)
     const extractConfig = useStore((state) => state.extractConfig)
@@ -1334,7 +1335,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                             context.lineWidth = 1
                         }
                         // Always show numbered label; append role if assigned
-                        const roleText = role === 'leakage' ? 'Leakage' : role === 'always_open' ? 'Always Open' : role ? role.charAt(0).toUpperCase() + role.slice(1) : ''
+                        const roleText = getDoorRoleLabel(role, doorLeakageConfig[element.id])
                         const label = `Door ${doorIdx}${roleText ? ' - ' + roleText : ''}`
                         drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
                             ...getDoorLabelColors(role),
@@ -1708,7 +1709,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, doorLeakageConfig, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
