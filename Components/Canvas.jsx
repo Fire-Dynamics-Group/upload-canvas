@@ -1517,6 +1517,22 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         }
         if (isDrawing) {
             if (tool === 'polyline') {
+                if (comment === 'obstruction' || comment === 'stairObstruction') {
+                    const livePts = guideLine ? [...currentPoly, guideLine] : currentPoly
+                    if (livePts.length >= 2) {
+                        const wtPx = hasScale ? pixelsPerMesh * 2 : 6
+                        const wallBoxes = computeRealWidthWallBoxes(livePts, wtPx)
+                        context.save()
+                        context.fillStyle = comment === 'stairObstruction' ? 'rgba(20, 184, 166, 0.28)' : 'rgba(0, 128, 0, 0.28)'
+                        context.strokeStyle = elementConfig[comment] || 'green'
+                        context.lineWidth = 1.5
+                        for (const box of wallBoxes) {
+                            context.fillRect(box.x, box.y, box.width, box.height)
+                            context.strokeRect(box.x, box.y, box.width, box.height)
+                        }
+                        context.restore()
+                    }
+                }
                 drawPolyAndGuide(currentPoly, comment, context)
             } else if (tool === 'scale') {
                 drawPolyAndGuide(scalePoints, tool, context)
