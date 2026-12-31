@@ -21,12 +21,17 @@ import { CSVLink } from 'react-csv'
 import useStore from '../store/useStore'
 import { calcDistance } from '@/utils/helperFunctions'
 import { computeShaftRect } from '@/utils/shaftGeometry'
+import { isFdsElementVisible, filterVisibleFdsElements } from '@/utils/fdsVisibility'
 import { computeAutoSprinklerPositions, shouldShowAutoSprinklers } from '@/utils/autoSprinklers'
 import { computeTimeEqLabels } from '@/utils/timeEqLabels'
 import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, projectSpanOntoWall, baysCoveredBySpan, polylineLength, pointAtDistanceAlong, splitIntoElevations, pointToPolylineDistance } from '@/utils/efsViewFactor'
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
+import { collectMeshDimBoxes, MESH_DIM_OUTSIDE_ALPHA } from '@/utils/meshDimOutside'
+import { drawCanvasLabelPill, getDoorLabelColors, getDoorRoleLabel } from '@/utils/canvasLabelPill'
+import { getDoorLeakageSideInfo } from '@/utils/doorLeakageSide'
+import { formatScaleSpanLabel, computeScaleJumpScroll } from '@/utils/scaleQa'
 import { get } from 'http'
 
 /**
@@ -322,11 +327,15 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const currentMode = useStore((state) => state.currentMode)
     const highlightedDoorId = useStore((state) => state.highlightedDoorId)
     const doorRoles = useStore((state) => state.doorRoles)
+    const doorLeakageConfig = useStore((state) => state.doorLeakageConfig)
     const highlightedLandingId = useStore((state) => state.highlightedLandingId)
     const landingRoles = useStore((state) => state.landingRoles)
+    const doorLeakagesEnabled = useStore((state) => state.doorLeakagesEnabled)
     const extractConfig = useStore((state) => state.extractConfig)
     const highlightedExtractId = useStore((state) => state.highlightedExtractId)
     const highlightedInletId = useStore((state) => state.highlightedInletId)
+    const fdsHiddenCategories = useStore((state) => state.fdsHiddenCategories)
+    const fdsIsolatedCategory = useStore((state) => state.fdsIsolatedCategory)
     const isSprinklered = useStore((state) => state.isSprinklered)
     const debugRects = useStore((state) => state.debugRects)
     const pixelsPerMesh = useStore((state) => state.pixelsPerMesh)
@@ -393,6 +402,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
 
     // below logic for popup
     const [showPopup, setShowPopup] = useState(false)
+    const [showClearScaleConfirm, setShowClearScaleConfirm] = useState(false)
     const [scaleDistance, setScaleDistance] = useState(null)
     const selectedElement = useStore((state) => state.selectedElement)
     const setSelectedElement = useStore((state) => state.setSelectedElement)
@@ -539,9 +549,16 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             if (action.type === 'restartScale') {
                 if (!showPopup) {
                     e.preventDefault()
-                    setScalePoints([])
-                    setIsDrawing(false)
-                    setSnapGuides([])
+                    if (scalePoints.length < 2) {
+                        setScalePoints([])
+                        setIsDrawing(false)
+                        setSnapGuides([])
+                        setShowClearScaleConfirm(false)
+                    } else if (showClearScaleConfirm) {
+                        setShowClearScaleConfirm(false)
+                    } else {
+                        setShowClearScaleConfirm(true)
+                    }
                 }
                 return
             }
@@ -639,7 +656,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             window.removeEventListener('blur', clearModifiers)
             window.removeEventListener('pointerup', dropStuckHighlight)
         }
-    }, [elements, currentPoly, currentRect, tool, setTool, comment, addElement, selectedElement, currentId, removeElement, returnElementObject, setSelectedElement, undo, redo, showPopup])
+    }, [elements, currentPoly, currentRect, tool, setTool, comment, addElement, selectedElement, currentId, removeElement, returnElementObject, setSelectedElement, undo, redo, showPopup, scalePoints, showClearScaleConfirm])
 
     // LATER: move to own component -> sends back null or position object
     useEffect(() => {
@@ -879,6 +896,59 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         }
         deltaGridlines(temp, 'polyline')
     }
+
+    const handleJumpToScalePoints = useCallback(() => {
+        const canvas = canvasRef.current
+        if (!canvas) return
+        let container = canvas.parentElement
+        while (container && container !== document.body) {
+            const style = window.getComputedStyle(container)
+            if (/(auto|scroll)/.test(`${style.overflow}${style.overflowX}${style.overflowY}`)) {
+                break
+            }
+            container = container.parentElement
+        }
+        if (!container) container = canvas.parentElement
+        if (!container) return
+        const target = computeScaleJumpScroll(scalePoints, zoom, container.clientWidth, container.clientHeight)
+        if (!target) return
+        if (typeof container.scrollTo === 'function') {
+            container.scrollTo({ left: target.scrollLeft, top: target.scrollTop, behavior: 'smooth' })
+        } else {
+            container.scrollLeft = target.scrollLeft
+            container.scrollTop = target.scrollTop
+        }
+    }, [scalePoints, zoom])
+
+    const handleRecalibrateScale = useCallback(() => {
+        if (scalePoints.length < 2) {
+            setScalePoints([])
+            setIsDrawing(false)
+            setSnapGuides([])
+            setShowClearScaleConfirm(false)
+            return
+        }
+        setShowClearScaleConfirm(true)
+    }, [scalePoints])
+
+    const handleConfirmClearScale = useCallback(() => {
+        setScalePoints([])
+        setIsDrawing(false)
+        setSnapGuides([])
+        setShowClearScaleConfirm(false)
+    }, [])
+
+    const handleCancelClearScale = useCallback(() => {
+        setShowClearScaleConfirm(false)
+    }, [])
+
+    const handleCancelScalePopup = useCallback(() => {
+        setShowPopup(false)
+        setScalePoints([])
+        setIsDrawing(false)
+        setSnapGuides([])
+        setShowClearScaleConfirm(false)
+    }, [])
  
     useLayoutEffect(() => {
         // TODO: render selectedElement
@@ -887,6 +957,26 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         const context = canvas.getContext('2d')
         
         context.clearRect(0, 0, canvas.width, canvas.height)
+
+        // Dim non-meshed areas when at least one mesh/stairMesh exists so meshed
+        // regions read as the bright active zone (ported from commit 8510b9c).
+        const dimBoxes = collectMeshDimBoxes({
+            elements,
+            isDrawing,
+            tool,
+            currentRect,
+            guideLine,
+            comment,
+        })
+        if (dimBoxes.length > 0) {
+            context.save()
+            context.fillStyle = `rgba(0,0,0,${MESH_DIM_OUTSIDE_ALPHA})`
+            context.fillRect(0, 0, canvas.width, canvas.height)
+            context.globalCompositeOperation = 'destination-out'
+            context.fillStyle = '#000'
+            dimBoxes.forEach((b) => context.fillRect(b.x, b.y, b.w, b.h))
+            context.restore()
+        }
 
         function drawRect(points, context, comments, dotted=false) {
             let p1 = points[0]
@@ -1229,6 +1319,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         // all historical elements
         // later have different logic for different line types
         elements.forEach(element => {
+            if (!isFdsElementVisible(element, currentMode, fdsHiddenCategories, fdsIsolatedCategory)) return
             if (!selectedElement ||selectedElement && element.id != selectedElement.id) { // if element is selected -> include in current poly etc
 
                 // later access comment -> different line colour etc
@@ -1333,15 +1424,71 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                             context.lineWidth = 1
                         }
                         // Always show numbered label; append role if assigned
-                        const roleText = role === 'leakage' ? 'Leakage' : role === 'always_open' ? 'Always Open' : role ? role.charAt(0).toUpperCase() + role.slice(1) : ''
+                        const roleText = getDoorRoleLabel(role, doorLeakageConfig[element.id])
                         const label = `Door ${doorIdx}${roleText ? ' - ' + roleText : ''}`
-                        context.font = '11px sans-serif'
-                        context.fillStyle = isHighlighted ? 'yellow' : (role === 'leakage' ? 'orange' : role === 'always_open' ? 'green' : 'white')
-                        context.strokeStyle = 'black'
-                        context.lineWidth = 3
-                        context.strokeText(label, cx + 12, cy - 12)
-                        context.fillText(label, cx + 12, cy - 12)
-                        context.lineWidth = 1
+                        drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                            ...getDoorLabelColors(role),
+                            isHighlighted,
+                        })
+
+                        const leakCfg = doorLeakageConfig[element.id] || {}
+                        const hasLeakage = doorLeakagesEnabled && (role === 'leakage' || (role && role !== 'always_open' && leakCfg.enabled !== false))
+                        if (hasLeakage) {
+                            const sideInfo = getDoorLeakageSideInfo(element, leakCfg)
+                            if (sideInfo) {
+                                context.save()
+                                const dx = pts[1].x - pts[0].x
+                                const dy = pts[1].y - pts[0].y
+                                const segLen = Math.hypot(dx, dy) || 1
+                                const ux = dx / segLen
+                                const uy = dy / segLen
+                                const tailDist = isHighlighted ? 26 : 16
+                                const tValues = segLen >= 36 ? [0.25, 0.5, 0.75] : [0.5]
+                                for (const { nx, ny } of sideInfo.normals) {
+                                    const px = -ny
+                                    const py = nx
+                                    for (const t of tValues) {
+                                        const ax = pts[0].x + ux * segLen * t
+                                        const ay = pts[0].y + uy * segLen * t
+                                        const tipX = ax + nx * 2
+                                        const tipY = ay + ny * 2
+                                        const tailX = ax + nx * tailDist
+                                        const tailY = ay + ny * tailDist
+                                        const headBackX = tipX + nx * 6
+                                        const headBackY = tipY + ny * 6
+
+                                        // Black halo for contrast over gridlines and yellow highlight ring
+                                        context.strokeStyle = 'black'
+                                        context.lineWidth = 4.5
+                                        context.beginPath()
+                                        context.moveTo(tailX, tailY)
+                                        context.lineTo(tipX, tipY)
+                                        context.stroke()
+
+                                        // Vivid orange shaft
+                                        context.strokeStyle = '#f97316'
+                                        context.lineWidth = 2.2
+                                        context.beginPath()
+                                        context.moveTo(tailX, tailY)
+                                        context.lineTo(headBackX, headBackY)
+                                        context.stroke()
+
+                                        // Arrowhead pointing INTO the door face
+                                        context.fillStyle = '#f97316'
+                                        context.strokeStyle = 'black'
+                                        context.lineWidth = 1.5
+                                        context.beginPath()
+                                        context.moveTo(tipX, tipY)
+                                        context.lineTo(headBackX + px * 4, headBackY + py * 4)
+                                        context.lineTo(headBackX - px * 4, headBackY - py * 4)
+                                        context.closePath()
+                                        context.fill()
+                                        context.stroke()
+                                    }
+                                }
+                                context.restore()
+                            }
+                        }
                     }
                 }
 
@@ -1399,13 +1546,11 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     // Label
                     const typeLabel = config.type === 'mechanical' ? 'Mech' : 'Nat'
                     const label = `Extract ${extractIdx} (${typeLabel})`
-                    context.font = '11px sans-serif'
-                    context.fillStyle = isExtHighlighted ? 'yellow' : 'cyan'
-                    context.strokeStyle = 'black'
-                    context.lineWidth = 3
-                    context.strokeText(label, cx + 12, cy - 12)
-                    context.fillText(label, cx + 12, cy - 12)
-                    context.lineWidth = 1
+                    drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                        borderColor: '#06b6d4',
+                        textColor: '#67e8f9',
+                        isHighlighted: isExtHighlighted,
+                    })
                 }
 
                 // Draw inlet label
@@ -1426,13 +1571,11 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     }
 
                     const label = `Inlet ${inletIdx}`
-                    context.font = '11px sans-serif'
-                    context.fillStyle = isInletHighlighted ? 'yellow' : '#a855f7'
-                    context.strokeStyle = 'black'
-                    context.lineWidth = 3
-                    context.strokeText(label, cx + 12, cy - 12)
-                    context.fillText(label, cx + 12, cy - 12)
-                    context.lineWidth = 1
+                    drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                        borderColor: '#a855f7',
+                        textColor: '#d8b4fe',
+                        isHighlighted: isInletHighlighted,
+                    })
                 }
 
                 // Draw manually-placed sprinkler with circle+cross icon
@@ -1481,13 +1624,11 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                         }
                         if (role) {
                             const label = role === 'floor' ? 'Floor Landing' : 'Half Landing'
-                            context.font = '11px sans-serif'
-                            context.fillStyle = isHighlighted ? 'yellow' : 'white'
-                            context.strokeStyle = 'black'
-                            context.lineWidth = 3
-                            context.strokeText(label, cx + 12, cy - 12)
-                            context.fillText(label, cx + 12, cy - 12)
-                            context.lineWidth = 1
+                            drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                                borderColor: '#3b82f6',
+                                textColor: '#93c5fd',
+                                isHighlighted,
+                            })
                         }
                     }
                 }
@@ -1499,6 +1640,36 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         // committed obstruction line.
         if (tool === 'scale' && scalePoints.length === 2) {
             drawPolyline(scalePoints, context, 'scale')
+            const scaleLabel = formatScaleSpanLabel(scalePoints, pixelsPerMesh, hasScale)
+            if (scaleLabel) {
+                const midX = (scalePoints[0].x + scalePoints[1].x) / 2
+                const midY = (scalePoints[0].y + scalePoints[1].y) / 2
+                const labelY = Math.max(16, midY - 18)
+                context.save()
+                context.font = '600 12px sans-serif'
+                const textWidth = context.measureText(scaleLabel).width
+                const padX = 8
+                const boxW = textWidth + padX * 2
+                const boxH = 22
+                const boxX = midX - boxW / 2
+                const boxY = labelY - boxH / 2
+                context.fillStyle = 'rgba(15, 23, 42, 0.9)'
+                context.strokeStyle = '#38bdf8'
+                context.lineWidth = 1.5
+                context.beginPath()
+                if (typeof context.roundRect === 'function') {
+                    context.roundRect(boxX, boxY, boxW, boxH, 6)
+                } else {
+                    context.rect(boxX, boxY, boxW, boxH)
+                }
+                context.fill()
+                context.stroke()
+                context.fillStyle = '#f8fafc'
+                context.textAlign = 'center'
+                context.textBaseline = 'middle'
+                context.fillText(scaleLabel, midX, labelY)
+                context.restore()
+            }
         }
         if (isDrawing) {
             if (tool === 'polyline') {
@@ -1716,7 +1887,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, doorLeakageConfig, doorLeakagesEnabled, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, fdsHiddenCategories, fdsIsolatedCategory, isSprinklered, pixelsPerMesh, hasScale, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
@@ -2215,7 +2386,8 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                 }
             }
 
-            const candidates = collectSelectionCandidates(pointer, elements, 40, currentMode)
+            const visibleElements = filterVisibleFdsElements(elements, currentMode, fdsHiddenCategories, fdsIsolatedCategory)
+            const candidates = collectSelectionCandidates(pointer, visibleElements, 40, currentMode)
             if (candidates.length > 0) {
                 if (currentMode === 'efs') useStore.getState().setEfsSelectedColumns(null)
                 const picked = candidates[0]
@@ -2476,7 +2648,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
   return (
   <>
     {showPopup && (
-        <ScalePopup handleScaleInput={handleScaleInput} />
+        <ScalePopup handleScaleInput={handleScaleInput} onCancel={handleCancelScalePopup} />
       )}   
     <Gridlines zoom={zoom} pixelsPerMesh={pixelsPerMesh} dimensions={dimensions} hasScale={hasScale}/>
     {/* fdrobot should be on top of everything else */}
@@ -2537,6 +2709,134 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
           }
       }}
       />
+      {tool === 'scale' && !showPopup && (
+        <div
+          data-testid="scale-qa-bar"
+          style={{
+            position: 'fixed',
+            top: 72,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 30,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            background: 'rgba(15, 23, 42, 0.94)',
+            color: '#f8fafc',
+            border: showClearScaleConfirm && scalePoints.length >= 2 ? '1px solid #f87171' : '1px solid #38bdf8',
+            borderRadius: 9999,
+            padding: '6px 14px',
+            boxShadow: '0 4px 14px rgba(0,0,0,0.25)',
+            fontSize: 13,
+          }}
+        >
+          {showClearScaleConfirm && scalePoints.length >= 2 ? (
+            <>
+              <span style={{ fontWeight: 600, color: '#fecaca' }}>
+                Remove current scale points?
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelClearScale}
+                style={{
+                  background: 'transparent',
+                  color: '#e2e8f0',
+                  border: '1px solid #64748b',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmClearScale}
+                style={{
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Clear &amp; Recalibrate
+              </button>
+            </>
+          ) : scalePoints.length === 2 ? (
+            <>
+              <span style={{ fontWeight: 600 }}>
+                Scale: {formatScaleSpanLabel(scalePoints, pixelsPerMesh, hasScale)}
+              </span>
+              <button
+                type="button"
+                onClick={handleJumpToScalePoints}
+                style={{
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Jump to points
+              </button>
+              <button
+                type="button"
+                onClick={handleRecalibrateScale}
+                style={{
+                  background: 'transparent',
+                  color: '#fca5a5',
+                  border: '1px solid #f87171',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Recalibrate (Esc)
+              </button>
+            </>
+          ) : scalePoints.length === 1 ? (
+            <>
+              <span style={{ fontWeight: 600 }}>
+                Click second point
+              </span>
+              <button
+                type="button"
+                onClick={handleRecalibrateScale}
+                style={{
+                  background: 'transparent',
+                  color: '#e2e8f0',
+                  border: '1px solid #64748b',
+                  borderRadius: 9999,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Restart (Esc)
+              </button>
+            </>
+          ) : (
+            <span style={{ fontWeight: 600 }}>
+              {hasScale
+                ? 'Scale calibrated — click two points to recalibrate'
+                : 'Scale: Click two points of known length'}
+            </span>
+          )}
+        </div>
+      )}
       {tool === 'scale' && !showPopup && scalePoints.length < 2 && guideLine && (
         <div
           role="status"
