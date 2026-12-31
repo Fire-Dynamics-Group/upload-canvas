@@ -28,6 +28,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
+import { getDoorLeakageSideInfo } from '@/utils/doorLeakageSide'
 import { formatScaleSpanLabel, computeScaleJumpScroll } from '@/utils/scaleQa'
 import { get } from 'http'
 
@@ -326,6 +327,8 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const doorRoles = useStore((state) => state.doorRoles)
     const highlightedLandingId = useStore((state) => state.highlightedLandingId)
     const landingRoles = useStore((state) => state.landingRoles)
+    const doorLeakageConfig = useStore((state) => state.doorLeakageConfig)
+    const doorLeakagesEnabled = useStore((state) => state.doorLeakagesEnabled)
     const extractConfig = useStore((state) => state.extractConfig)
     const highlightedExtractId = useStore((state) => state.highlightedExtractId)
     const highlightedInletId = useStore((state) => state.highlightedInletId)
@@ -1408,6 +1411,65 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                         context.strokeText(label, cx + 12, cy - 12)
                         context.fillText(label, cx + 12, cy - 12)
                         context.lineWidth = 1
+
+                        const leakCfg = doorLeakageConfig[element.id] || {}
+                        const hasLeakage = doorLeakagesEnabled && (role === 'leakage' || (role && role !== 'always_open' && leakCfg.enabled !== false))
+                        if (hasLeakage) {
+                            const sideInfo = getDoorLeakageSideInfo(element, leakCfg)
+                            if (sideInfo) {
+                                context.save()
+                                const dx = pts[1].x - pts[0].x
+                                const dy = pts[1].y - pts[0].y
+                                const segLen = Math.hypot(dx, dy) || 1
+                                const ux = dx / segLen
+                                const uy = dy / segLen
+                                const tailDist = isHighlighted ? 26 : 16
+                                const tValues = segLen >= 36 ? [0.25, 0.5, 0.75] : [0.5]
+                                for (const { nx, ny } of sideInfo.normals) {
+                                    const px = -ny
+                                    const py = nx
+                                    for (const t of tValues) {
+                                        const ax = pts[0].x + ux * segLen * t
+                                        const ay = pts[0].y + uy * segLen * t
+                                        const tipX = ax + nx * 2
+                                        const tipY = ay + ny * 2
+                                        const tailX = ax + nx * tailDist
+                                        const tailY = ay + ny * tailDist
+                                        const headBackX = tipX + nx * 6
+                                        const headBackY = tipY + ny * 6
+
+                                        // Black halo for contrast over gridlines and yellow highlight ring
+                                        context.strokeStyle = 'black'
+                                        context.lineWidth = 4.5
+                                        context.beginPath()
+                                        context.moveTo(tailX, tailY)
+                                        context.lineTo(tipX, tipY)
+                                        context.stroke()
+
+                                        // Vivid orange shaft
+                                        context.strokeStyle = '#f97316'
+                                        context.lineWidth = 2.2
+                                        context.beginPath()
+                                        context.moveTo(tailX, tailY)
+                                        context.lineTo(headBackX, headBackY)
+                                        context.stroke()
+
+                                        // Arrowhead pointing INTO the door face
+                                        context.fillStyle = '#f97316'
+                                        context.strokeStyle = 'black'
+                                        context.lineWidth = 1.5
+                                        context.beginPath()
+                                        context.moveTo(tipX, tipY)
+                                        context.lineTo(headBackX + px * 4, headBackY + py * 4)
+                                        context.lineTo(headBackX - px * 4, headBackY - py * 4)
+                                        context.closePath()
+                                        context.fill()
+                                        context.stroke()
+                                    }
+                                }
+                                context.restore()
+                            }
+                        }
                     }
                 }
 
@@ -1812,7 +1874,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, fdsHiddenCategories, fdsIsolatedCategory, isSprinklered, pixelsPerMesh, hasScale, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, doorLeakageConfig, doorLeakagesEnabled, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, fdsHiddenCategories, fdsIsolatedCategory, isSprinklered, pixelsPerMesh, hasScale, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
