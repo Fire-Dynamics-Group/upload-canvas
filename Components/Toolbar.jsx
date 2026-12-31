@@ -54,6 +54,8 @@ const Toolbar = ({setShowModePopup}) => {
     const stairSensorHeights = useStore((state) => state.stairSensorHeights)
     const fsaSensorHeights = useStore((state) => state.fsaSensorHeights)
     const isSprinklered = useStore((state) => state.isSprinklered)
+    const showRealWidths = useStore((state) => state.showRealWidths)
+    const toggleShowRealWidths = useStore((state) => state.toggleShowRealWidths)
     const pixelsPerMesh = useStore((state) => state.pixelsPerMesh)
     const doorLeakagesEnabled = useStore((state) => state.doorLeakagesEnabled)
     const doorLeakageConfig = useStore((state) => state.doorLeakageConfig)
@@ -586,6 +588,18 @@ const [errorList, setErrorList] = useState(defaultErrorList)
             type="button"
             >
             Generate FDS code
+          </button>
+          <button
+            onClick={toggleShowRealWidths}
+            className={`font-medium rounded-lg text-sm px-3 py-0.1 mr-2 mb-2 focus:outline-none ${
+              showRealWidths
+                ? 'bg-green-700 text-white hover:bg-green-800'
+                : 'bg-gray-600 text-white hover:bg-gray-700'
+            }`}
+            type="button"
+            title="Show walls at their 0.2m FDS obstruction width"
+            >
+            Real Widths
           </button>
           <div className="relative inline-block">
             <button

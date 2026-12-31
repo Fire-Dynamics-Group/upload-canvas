@@ -188,6 +188,9 @@ const useStore = create(persist((set, get) => {
 
         // Inlet settings
         inletConfig: {}, // per-inlet: { [inletId]: { type, flowRate, tauV, openingHeight, openingBase } }
+
+        // 2D canvas real-width wall extrusion preview toggle (matches 3D FDS OBSTs)
+        showRealWidths: true,
         highlightedInletId: null,
 
         // Zone assignment: { [elementId]: { type, name, slices, sensors, points } }
@@ -678,6 +681,9 @@ const useStore = create(persist((set, get) => {
         setDoorLeakageConfig: (newVal) => set(() => ({
             doorLeakageConfig: newVal
         })),
+        toggleShowRealWidths: () => set((state) => ({
+            showRealWidths: !state.showRealWidths
+        })),
 
         // Door openings setter
         setDoorOpenings: (newVal) => set(() => ({
@@ -853,6 +859,7 @@ const useStore = create(persist((set, get) => {
                 highlightedExtractId: null,
                 inletConfig: {},
                 highlightedInletId: null,
+                showRealWidths: true,
                 zoneConfig: {},
                 sliceZHeight: 2.0,
                 aovMode: "always_open",
