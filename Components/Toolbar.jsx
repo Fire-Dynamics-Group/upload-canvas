@@ -10,7 +10,7 @@ import {sendFdsData} from './ApiCalls'
 import { generateFdsCode } from '@/utils/generateFds'
 import { computeAutoSprinklerPositions } from '@/utils/autoSprinklers'
 import { computeCenterlinePoints, findCorridorObstruction, computeStairSensorPositions } from '@/utils/corridorCenterline'
-import { runFsaPathfinding } from '@/utils/fsaPathfinding'
+import { runFsaAcrossZones } from '@/utils/fsaPathfinding'
 
 import { useState } from 'react';
 import ErrorPopup from './ErrorPopup';
@@ -229,9 +229,7 @@ const [errorList, setErrorList] = useState(defaultErrorList)
                     const pxPerM = pixelsPerMesh * 10
                     const startM = { x: (aptDoor.points[0].x + aptDoor.points[1].x) / 2 / pxPerM, y: (aptDoor.points[0].y + aptDoor.points[1].y) / 2 / pxPerM }
                     const endM = { x: (strDoor.points[0].x + strDoor.points[1].x) / 2 / pxPerM, y: (strDoor.points[0].y + strDoor.points[1].y) / 2 / pxPerM }
-                    const fsaPolyPx = sensorsEnabledZones.length > 0 ? sensorsEnabledZones[0].points : corridor.points
-                    const corridorVerticesM = fsaPolyPx.map(p => ({ x: p.x / pxPerM, y: p.y / pxPerM }))
-                    const fsaResult = runFsaPathfinding(startM, endM, corridorVerticesM)
+                    const fsaResult = runFsaAcrossZones(startM, endM, sensorsEnabledZones, corridor.points, pxPerM)
                     if (fsaResult) {
                         for (const [dist, loc] of Object.entries(fsaResult.sensorLocations)) {
                             fsaPoints.push({ x: Math.round(loc.x * pxPerM), y: Math.round(loc.y * pxPerM), fsaDistance: Number(dist) })
