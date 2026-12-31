@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import useStore from '../store/useStore'
 import FDSInputsPopup from '../Components/FDSInputsPopup'
+import { computeShaftRect } from '../utils/shaftGeometry'
 
 function setupStoreWithExtract(extractId) {
     const store = useStore.getState()
@@ -136,5 +137,27 @@ describe('FDSInputsPopup: extract shaft config', () => {
         renderAndSwitchToExtractsTab()
 
         expect(screen.getByText('Activation Time (s):')).toBeInTheDocument()
+    })
+
+    it('flip shaft direction toggle updates extractConfig.flipDirection', () => {
+        setupStoreWithExtract('extract-1')
+        renderAndSwitchToExtractsTab()
+
+        const checkbox = screen.getByLabelText('Flip shaft direction')
+        expect(checkbox).not.toBeChecked()
+        fireEvent.click(checkbox)
+        expect(useStore.getState().extractConfig['extract-1'].flipDirection).toBe(true)
+    })
+
+    it('computeShaftRect uses shaftWidth and flips direction when flipDirection=true', () => {
+        const opening = [{ x: 0, y: 0 }, { x: 100, y: 0 }]
+        const centroid = { x: 50, y: 100 } // below opening -> default extends -Y (away)
+        const normal = computeShaftRect(opening, 40, centroid, 60, false)
+        expect(normal[0].x).toBeCloseTo(20)
+        expect(normal[1].x).toBeCloseTo(80)
+        expect(normal[2].y).toBeCloseTo(-40)
+
+        const flipped = computeShaftRect(opening, 40, centroid, 60, true)
+        expect(flipped[2].y).toBeCloseTo(40)
     })
 })
