@@ -1352,19 +1352,44 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                             const sideInfo = getDoorLeakageSideInfo(element, leakCfg)
                             if (sideInfo) {
                                 context.save()
-                                context.strokeStyle = isHighlighted ? 'yellow' : '#f59e0b'
-                                context.fillStyle = isHighlighted ? 'yellow' : '#f59e0b'
-                                context.lineWidth = 2
+                                const stemLen = isHighlighted ? 26 : 16
                                 for (const { nx, ny } of sideInfo.normals) {
-                                    const tipX = cx + nx * 13
-                                    const tipY = cy + ny * 13
+                                    const startX = cx + nx * 4
+                                    const startY = cy + ny * 4
+                                    const tipX = cx + nx * stemLen
+                                    const tipY = cy + ny * stemLen
+                                    const px = -ny
+                                    const py = nx
+                                    const headBackX = tipX - nx * 6
+                                    const headBackY = tipY - ny * 6
+
+                                    // Black halo so arrow stays legible over yellow highlight ring & PDF lines
+                                    context.strokeStyle = 'black'
+                                    context.lineWidth = 5
                                     context.beginPath()
-                                    context.moveTo(cx + nx * 3, cy + ny * 3)
+                                    context.moveTo(startX, startY)
                                     context.lineTo(tipX, tipY)
                                     context.stroke()
+
+                                    // Vivid orange shaft
+                                    context.strokeStyle = '#f97316'
+                                    context.lineWidth = 2.5
                                     context.beginPath()
-                                    context.arc(tipX, tipY, 3, 0, Math.PI * 2)
+                                    context.moveTo(startX, startY)
+                                    context.lineTo(headBackX, headBackY)
+                                    context.stroke()
+
+                                    // Arrowhead
+                                    context.fillStyle = '#f97316'
+                                    context.strokeStyle = 'black'
+                                    context.lineWidth = 1.5
+                                    context.beginPath()
+                                    context.moveTo(tipX, tipY)
+                                    context.lineTo(headBackX + px * 4.5, headBackY + py * 4.5)
+                                    context.lineTo(headBackX - px * 4.5, headBackY - py * 4.5)
+                                    context.closePath()
                                     context.fill()
+                                    context.stroke()
                                 }
                                 context.restore()
                             }
