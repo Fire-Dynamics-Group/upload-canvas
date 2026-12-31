@@ -1,0 +1,44 @@
+{
+  "description": "Shared coordinates for 2D Real Widths preview vs backendForNextApp master points_to_fds_wall_points (includes #55). Backend walls are [x1, x2, y1, y2, z1, z2]; preview boxes are {x, y, width, height} from the XY bounding box of each stepped piece, grown by half wall thickness.",
+  "source": "Fire-Dynamics-Group/backendForNextApp master fds.py points_to_fds_wall_points",
+  "metre": {
+    "comment": "Same input as test_fds.py TestNonOrthogonalWalls.test_angled_wall_segment_generates_obstructions",
+    "points": [
+      { "x": 0.0, "y": 0.0 },
+      { "x": 2.0, "y": 1.0 }
+    ],
+    "wallThickness": 0.2,
+    "pxPerM": 30.0,
+    "z": 0.0,
+    "wallHeight": 2.7,
+    "backendWalls": [
+      [-0.1, 0.2667, -0.1, 0.1833, 0.0, 2.7],
+      [0.0667, 0.4333, -0.0167, 0.2667, 0.0, 2.7],
+      [0.2333, 0.6, 0.0667, 0.35, 0.0, 2.7],
+      [0.4, 0.7667, 0.15, 0.4333, 0.0, 2.7],
+      [0.5667, 0.9333, 0.2333, 0.5167, 0.0, 2.7],
+      [0.7333, 1.1, 0.3167, 0.6, 0.0, 2.7],
+      [0.9, 1.2667, 0.4, 0.6833, 0.0, 2.7],
+      [1.0667, 1.4333, 0.4833, 0.7667, 0.0, 2.7],
+      [1.2333, 1.6, 0.5667, 0.85, 0.0, 2.7],
+      [1.4, 1.7667, 0.65, 0.9333, 0.0, 2.7],
+      [1.5667, 1.9333, 0.7333, 1.0167, 0.0, 2.7],
+      [1.7333, 2.1, 0.8167, 1.1, 0.0, 2.7]
+    ]
+  },
+  "pixel": {
+    "comment": "3-4-5 triangle in canvas pixels; same algorithm, wall thickness 10px",
+    "points": [
+      { "x": 0, "y": 0 },
+      { "x": 30, "y": 40 }
+    ],
+    "wallThickness": 10,
+    "backendWalls": [
+      [-5.0, 11.0, -5.0, 13.0, 0.0, 1.0],
+      [1.0, 17.0, 3.0, 21.0, 0.0, 1.0],
+      [7.0, 23.0, 11.0, 29.0, 0.0, 1.0],
+      [13.0, 29.0, 19.0, 37.0, 0.0, 1.0],
+      [19.0, 35.0, 27.0, 45.0, 0.0, 1.0]
+    ]
+  }
+}

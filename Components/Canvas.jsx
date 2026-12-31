@@ -1522,7 +1522,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         }
         if (isDrawing) {
             if (tool === 'polyline') {
-                if (comment === 'obstruction' || comment === 'stairObstruction') {
+                if (showRealWidths && (comment === 'obstruction' || comment === 'stairObstruction')) {
                     const livePts = guideLine ? [...currentPoly, guideLine] : currentPoly
                     if (livePts.length >= 2) {
                         const wtPx = hasScale ? pixelsPerMesh * 2 : 6
