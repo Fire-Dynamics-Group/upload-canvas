@@ -28,6 +28,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
+import { drawCanvasLabelPill, getDoorLabelColors, getDoorRoleLabel } from '@/utils/canvasLabelPill'
 import { getDoorLeakageSideInfo } from '@/utils/doorLeakageSide'
 import { formatScaleSpanLabel, computeScaleJumpScroll } from '@/utils/scaleQa'
 import { get } from 'http'
@@ -325,9 +326,9 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const currentMode = useStore((state) => state.currentMode)
     const highlightedDoorId = useStore((state) => state.highlightedDoorId)
     const doorRoles = useStore((state) => state.doorRoles)
+    const doorLeakageConfig = useStore((state) => state.doorLeakageConfig)
     const highlightedLandingId = useStore((state) => state.highlightedLandingId)
     const landingRoles = useStore((state) => state.landingRoles)
-    const doorLeakageConfig = useStore((state) => state.doorLeakageConfig)
     const doorLeakagesEnabled = useStore((state) => state.doorLeakagesEnabled)
     const extractConfig = useStore((state) => state.extractConfig)
     const highlightedExtractId = useStore((state) => state.highlightedExtractId)
@@ -1402,15 +1403,12 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                             context.lineWidth = 1
                         }
                         // Always show numbered label; append role if assigned
-                        const roleText = role === 'leakage' ? 'Leakage' : role === 'always_open' ? 'Always Open' : role ? role.charAt(0).toUpperCase() + role.slice(1) : ''
+                        const roleText = getDoorRoleLabel(role, doorLeakageConfig[element.id])
                         const label = `Door ${doorIdx}${roleText ? ' - ' + roleText : ''}`
-                        context.font = '11px sans-serif'
-                        context.fillStyle = isHighlighted ? 'yellow' : (role === 'leakage' ? 'orange' : role === 'always_open' ? 'green' : 'white')
-                        context.strokeStyle = 'black'
-                        context.lineWidth = 3
-                        context.strokeText(label, cx + 12, cy - 12)
-                        context.fillText(label, cx + 12, cy - 12)
-                        context.lineWidth = 1
+                        drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                            ...getDoorLabelColors(role),
+                            isHighlighted,
+                        })
 
                         const leakCfg = doorLeakageConfig[element.id] || {}
                         const hasLeakage = doorLeakagesEnabled && (role === 'leakage' || (role && role !== 'always_open' && leakCfg.enabled !== false))
@@ -1527,13 +1525,11 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     // Label
                     const typeLabel = config.type === 'mechanical' ? 'Mech' : 'Nat'
                     const label = `Extract ${extractIdx} (${typeLabel})`
-                    context.font = '11px sans-serif'
-                    context.fillStyle = isExtHighlighted ? 'yellow' : 'cyan'
-                    context.strokeStyle = 'black'
-                    context.lineWidth = 3
-                    context.strokeText(label, cx + 12, cy - 12)
-                    context.fillText(label, cx + 12, cy - 12)
-                    context.lineWidth = 1
+                    drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                        borderColor: '#06b6d4',
+                        textColor: '#67e8f9',
+                        isHighlighted: isExtHighlighted,
+                    })
                 }
 
                 // Draw inlet label
@@ -1554,13 +1550,11 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                     }
 
                     const label = `Inlet ${inletIdx}`
-                    context.font = '11px sans-serif'
-                    context.fillStyle = isInletHighlighted ? 'yellow' : '#a855f7'
-                    context.strokeStyle = 'black'
-                    context.lineWidth = 3
-                    context.strokeText(label, cx + 12, cy - 12)
-                    context.fillText(label, cx + 12, cy - 12)
-                    context.lineWidth = 1
+                    drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                        borderColor: '#a855f7',
+                        textColor: '#d8b4fe',
+                        isHighlighted: isInletHighlighted,
+                    })
                 }
 
                 // Draw manually-placed sprinkler with circle+cross icon
@@ -1609,13 +1603,11 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
                         }
                         if (role) {
                             const label = role === 'floor' ? 'Floor Landing' : 'Half Landing'
-                            context.font = '11px sans-serif'
-                            context.fillStyle = isHighlighted ? 'yellow' : 'white'
-                            context.strokeStyle = 'black'
-                            context.lineWidth = 3
-                            context.strokeText(label, cx + 12, cy - 12)
-                            context.fillText(label, cx + 12, cy - 12)
-                            context.lineWidth = 1
+                            drawCanvasLabelPill(context, label, cx + 12, cy - 12, {
+                                borderColor: '#3b82f6',
+                                textColor: '#93c5fd',
+                                isHighlighted,
+                            })
                         }
                     }
                 }
