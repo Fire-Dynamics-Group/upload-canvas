@@ -27,6 +27,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
+import { shouldShowOrthoHint } from '@/utils/orthoHint'
 import { get } from 'http'
 
 /**
@@ -2537,6 +2538,40 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
           }
       }}
       />
+      {shouldShowOrthoHint({
+        isDrawing,
+        tool,
+        isCtrlPressed,
+        prevPoint:
+          tool === 'polyline'
+            ? currentPoly[currentPoly.length - 1]
+            : tool === 'scale'
+            ? scalePoints[0]
+            : null,
+        guideLine,
+      }) && (
+        <div
+          role="status"
+          data-testid="ortho-soft-hint"
+          style={{
+            position: 'absolute',
+            left: Math.max(0, Math.min(guideLine.x * zoom + 18, canvasWidth * zoom - 240)),
+            top: Math.max(0, guideLine.y * zoom - 72),
+            zIndex: 20,
+            pointerEvents: 'none',
+            background: 'rgba(255, 255, 255, 0.97)',
+            color: '#0f172a',
+            border: '1px solid #0891b2',
+            borderRadius: 8,
+            padding: '7px 11px',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+            fontSize: 12,
+          }}
+        >
+          <div style={{ color: '#0e7490', fontSize: 11 }}>Off-axis line</div>
+          <strong>Hold Ctrl to snap orthogonal / straight</strong>
+        </div>
+      )}
       {tool === 'scale' && !showPopup && scalePoints.length < 2 && guideLine && (
         <div
           role="status"
