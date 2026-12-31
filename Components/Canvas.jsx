@@ -27,6 +27,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
+import { computeRealWidthWallBoxes } from '@/utils/wallGeometry2d'
 import { get } from 'http'
 
 /**
@@ -328,6 +329,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
     const highlightedExtractId = useStore((state) => state.highlightedExtractId)
     const highlightedInletId = useStore((state) => state.highlightedInletId)
     const isSprinklered = useStore((state) => state.isSprinklered)
+    const showRealWidths = useStore((state) => state.showRealWidths)
     const debugRects = useStore((state) => state.debugRects)
     const pixelsPerMesh = useStore((state) => state.pixelsPerMesh)
     const efsColumnSpacing = useStore((state) => state.efsColumnSpacing)
@@ -1233,6 +1235,19 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
 
                 // later access comment -> different line colour etc
                 if (element.type == 'polyline' || element.type == 'scale') {   
+                    if (showRealWidths && currentMode === 'fdsGen' && (element.comments === 'obstruction' || element.comments === 'stairObstruction')) {
+                        const wtPx = hasScale ? pixelsPerMesh * 2 : 6
+                        const wallBoxes = computeRealWidthWallBoxes(element.points, wtPx)
+                        context.save()
+                        context.fillStyle = element.comments === 'stairObstruction' ? 'rgba(20, 184, 166, 0.28)' : 'rgba(0, 128, 0, 0.28)'
+                        context.strokeStyle = elementConfig[element.comments] || 'green'
+                        context.lineWidth = 1.5
+                        for (const box of wallBoxes) {
+                            context.fillRect(box.x, box.y, box.width, box.height)
+                            context.strokeRect(box.x, box.y, box.width, box.height)
+                        }
+                        context.restore()
+                    }
                     drawPolyline(element.points, context, element.comments)
                 } else if (element.type == 'rect') {
                     drawRect(element.points, context, element.comments)
@@ -1716,7 +1731,7 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
             context.restore()
         }
 
-    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
+    }, [currentPoly, guideLine, isCtrlPressed, isDrawing, elements, scalePoints, tool, currentRect, currentPoint, comment, selectedElement, currentMode, highlightedDoorId, doorRoles, highlightedLandingId, landingRoles, extractConfig, highlightedExtractId, highlightedInletId, isSprinklered, showRealWidths, hasScale, pixelsPerMesh, efsColumnSpacing, efsPopupOpen, efsCalcDone, efsActiveElevation, efsProtectedByElev, efsRequiredByElev, efsEndSpacingByElev, efsColumnsByElev, efsColumnSubMode, efsColumnMultiSpacing, efsColumnMultiCount, efsColumnMultiStart, efsColumnPickingStart, efsColumnStartDrag, efsColumnHoverPt, efsColumnDrag, efsSelectedColumns, efsColumnMarquee, efsShowDistanceArrows, efsShowDistances, efsShowGridSquares, efsShowGridNumbers, efsShowBayLabels, efsWallLineWidth, efsBoundaryLineWidth, efsNeededBoundaryLineWidth, efsArrowLineWidth, efsRadiationFillOpacity, efsScreenshotMode, debugRects, snapGuides, candidateCycleState, zoom])
 
     // Generate thumbnail by compositing PDF + drawing canvases
     const thumbnailTimerRef = useRef(null)
