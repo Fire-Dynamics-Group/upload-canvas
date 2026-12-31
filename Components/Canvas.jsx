@@ -27,6 +27,7 @@ import { boundaryDistanceOutward, gridlineStations, buildRequiredBoundaryLine, p
 import { canvasKeyAction, shouldCommitSelectionNudge, nextNumericElementId, elementIsHighlighted } from '@/utils/elementIds'
 import { selectionAfterPointerUp, shouldNudgeHeldVertex, shouldDropHoldOnPointerEvent } from '@/utils/holdToTargetSelection'
 import { isElementAllowedForMode } from '@/utils/modeElements'
+import { collectMeshDimBoxes, MESH_DIM_OUTSIDE_ALPHA } from '@/utils/meshDimOutside'
 import { get } from 'http'
 
 /**
@@ -887,6 +888,26 @@ function Canvas({dimensions, isDevMode, zoom = 1}) {
         const context = canvas.getContext('2d')
         
         context.clearRect(0, 0, canvas.width, canvas.height)
+
+        // Dim non-meshed areas when at least one mesh/stairMesh exists so meshed
+        // regions read as the bright active zone (ported from commit 8510b9c).
+        const dimBoxes = collectMeshDimBoxes({
+            elements,
+            isDrawing,
+            tool,
+            currentRect,
+            guideLine,
+            comment,
+        })
+        if (dimBoxes.length > 0) {
+            context.save()
+            context.fillStyle = `rgba(0,0,0,${MESH_DIM_OUTSIDE_ALPHA})`
+            context.fillRect(0, 0, canvas.width, canvas.height)
+            context.globalCompositeOperation = 'destination-out'
+            context.fillStyle = '#000'
+            dimBoxes.forEach((b) => context.fillRect(b.x, b.y, b.w, b.h))
+            context.restore()
+        }
 
         function drawRect(points, context, comments, dotted=false) {
             let p1 = points[0]
