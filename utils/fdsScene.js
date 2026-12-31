@@ -178,7 +178,7 @@ export function buildFdsScene(parsed, opts = {}) {
         }
         items.push({
             category: 'hole', center, size,
-            color: rgbToHex(hole.color || DEFAULTS.hole), opacity: 0.4, baseOpacity: 0.4, wireframe: true,
+            color: rgbToHex(hole.color || DEFAULTS.hole), opacity: 0.55, baseOpacity: 0.55, wireframe: false, emissive: true,
             label: isNamed(hole.id) ? prettyLabel(hole.id) : 'HOLE', named: isNamed(hole.id),
         })
     })
